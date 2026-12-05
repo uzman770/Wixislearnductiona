@@ -85,4 +85,42 @@ class TamperGuardMatcherTest {
       )
     )
   }
+
+  @Test
+  fun blocksSystemUiShortcutDialogForLinkGuard_butAllowsNormalVolumePanel() {
+    assertTrue(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "com.android.systemui",
+        visibleTexts =
+          listOf(
+            "Quick Meaning Link Guard",
+            "Turn off Quick Meaning Link Guard shortcut?",
+            "Cancel",
+            "Turn off",
+          ),
+        hasSwitchWidget = false,
+      )
+    )
+
+    assertTrue(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "android",
+        visibleTexts =
+          listOf(
+            "Accessibility shortcut",
+            "Quick Meaning Link Guard",
+            "Hold Volume Up and Down for 3 seconds",
+          ),
+        hasSwitchWidget = false,
+      )
+    )
+
+    assertFalse(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "com.android.systemui",
+        visibleTexts = listOf("Media volume", "Ring", "Alarm", "Turn off"),
+        hasSwitchWidget = false,
+      )
+    )
+  }
 }

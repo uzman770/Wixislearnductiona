@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
         val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
         val isBlockerEnabled by viewModel.isBlockerEnabled.collectAsStateWithLifecycle()
         val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
+        val isVolumeShortcutEnabled by
+          viewModel.isVolumeShortcutEnabled.collectAsStateWithLifecycle()
         val strictState by viewModel.strictUiState.collectAsStateWithLifecycle()
         val blockedRules by viewModel.blockedRules.collectAsStateWithLifecycle()
         val ruleInput by viewModel.ruleInput.collectAsStateWithLifecycle()
@@ -53,7 +55,9 @@ class MainActivity : ComponentActivity() {
               Lifecycle.Event.ON_RESUME -> {
                 viewModel.refreshClock()
                 viewModel.refreshAccessibilityStatus(
-                  UrlGuardAccessibilityService.isServiceEnabled(context)
+                  isEnabled = UrlGuardAccessibilityService.isServiceEnabled(context),
+                  isVolumeShortcutEnabled =
+                    UrlGuardAccessibilityService.isVolumeShortcutEnabled(context),
                 )
               }
               Lifecycle.Event.ON_STOP -> {
@@ -79,6 +83,7 @@ class MainActivity : ComponentActivity() {
             HiddenBlockerScreen(
               isBlockerEnabled = isBlockerEnabled,
               isAccessibilityEnabled = isAccessibilityEnabled,
+              isVolumeShortcutEnabled = isVolumeShortcutEnabled,
               strictState = strictState,
               blockedRules = blockedRules,
               ruleInput = ruleInput,

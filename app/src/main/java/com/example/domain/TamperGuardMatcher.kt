@@ -14,8 +14,11 @@ object TamperGuardMatcher {
       "com.coloros.safecenter",
     )
 
+  private val SYSTEM_DIALOG_PACKAGES = setOf("android", "com.android.systemui")
+
   fun isProtectedSystemPackage(pkg: String): Boolean {
     if (SETTINGS_AND_INSTALLER_PACKAGES.contains(pkg)) return true
+    if (SYSTEM_DIALOG_PACKAGES.contains(pkg)) return true
     val lower = pkg.lowercase()
     return lower.contains("packageinstaller") || lower == "com.android.settings"
   }
@@ -25,6 +28,19 @@ object TamperGuardMatcher {
 
     val normalized = visibleTexts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
     val joined = normalized.joinToString(" | ")
+
+    // 0. SystemUI / Android OS confirmation dialog for Accessibility shortcut / turning off Link Guard
+    if (SYSTEM_DIALOG_PACKAGES.contains(pkg)) {
+      val mentionsThisService =
+        joined.contains("quick meaning") || joined.contains("link guard")
+      val mentionsShortcutOrTurnOff =
+        joined.contains("shortcut") ||
+          joined.contains("turn off") ||
+          joined.contains("stop") ||
+          joined.contains("disable") ||
+          joined.contains("accessibility")
+      return mentionsThisService && mentionsShortcutOrTurnOff
+    }
 
     // 1. Package Installer uninstall confirmation dialog for Quick Meaning
     if (pkg.lowercase().contains("packageinstaller")) {

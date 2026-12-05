@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.data.local.LexiDatabase
@@ -26,22 +28,36 @@ class UrlGuardAccessibilityService : AccessibilityService() {
 
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val keyLock = Any()
 
   @Volatile private var isBlockerEnabled: Boolean = true
   @Volatile private var strictModeConfig: StrictModeConfig = StrictModeConfig()
   @Volatile private var enabledPatterns: List<String> = emptyList()
-  @Volatile private var lastBlockTimestamp: Long = 0L
+  @Volatile private var lastBrowserBlockTimestamp: Long = 0L
+  @Volatile private var lastTamperBlockTimestamp: Long = 0L
+  @Volatile private var isKeyFilterEnabled: Boolean = false
+  @Volatile private var isServiceConnectedFlag: Boolean = false
+
+  private var volumeUpDownAt: Long = 0L
+  private var volumeDownDownAt: Long = 0L
+  private val consumedComboKeyCodes = HashSet<Int>()
 
   override fun onServiceConnected() {
     super.onServiceConnected()
+    isServiceConnectedFlag = true
     val db = LexiDatabase.getInstance(applicationContext)
     val prefs = VaultPreferences(applicationContext)
+
+    syncKeyFilterFlag(strictModeConfig.isActiveAt(System.currentTimeMillis()))
 
     serviceScope.launch {
       prefs.isBlockerEnabled.collectLatest { enabled -> isBlockerEnabled = enabled }
     }
     serviceScope.launch {
-      prefs.strictModeConfig.collectLatest { config -> strictModeConfig = config }
+      prefs.strictModeConfig.collectLatest { config ->
+        strictModeConfig = config
+        syncKeyFilterFlag(config.isActiveAt(System.currentTimeMillis()))
+      }
     }
     serviceScope.launch {
       db.blockedRuleDao().getEnabledRulesFlow().collectLatest { rules ->
@@ -54,6 +70,8 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     if (event == null) return
     val now = System.currentTimeMillis()
     val isStrictActive = strictModeConfig.isActiveAt(now)
+    syncKeyFilterFlag(isStrictActive)
+
     val effectiveBlocking = isBlockerEnabled || isStrictActive
     if (!effectiveBlocking) return
 
@@ -62,12 +80,12 @@ class UrlGuardAccessibilityService : AccessibilityService() {
 
     val root = rootInActiveWindow ?: return
 
-    // 1. Settings & Uninstall tamper guard while Strict Mode is active
+    // 1. Settings, Uninstall & Accessibility Shortcut tamper guard while Strict Mode is active
     if (isStrictActive && TamperGuardMatcher.isProtectedSystemPackage(pkg)) {
       val (texts, hasSwitch) = collectScreenTextsAndSwitch(root)
       if (TamperGuardMatcher.isTamperScreen(pkg, texts, hasSwitch)) {
-        triggerBlockExit(now) {
-          val postBackRoot = rootInActiveWindow ?: return@triggerBlockExit false
+        triggerTamperExit(now) {
+          val postBackRoot = rootInActiveWindow ?: return@triggerTamperExit false
           val (postTexts, postHasSwitch) = collectScreenTextsAndSwitch(postBackRoot)
           TamperGuardMatcher.isTamperScreen(pkg, postTexts, postHasSwitch)
         }
@@ -75,7 +93,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
 
-    // 2. Browser URL blocking
+    // 2. Browser URL blocking: go back cleanly instead of exiting to Home / closing the browser
     val patterns = enabledPatterns
     if (patterns.isEmpty()) return
     if (!isBrowserOrWebContainer(pkg)) return
@@ -84,17 +102,114 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     val matched = patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(detectedUrl, pattern) }
     if (!matched) return
 
-    triggerBlockExit(now) {
-      val postBackRoot = rootInActiveWindow ?: return@triggerBlockExit false
+    triggerBrowserBackOnly(now) {
+      val postBackRoot = rootInActiveWindow ?: return@triggerBrowserBackOnly false
       val stillOnBlocked = findActiveUrlText(postBackRoot, pkg)
       stillOnBlocked != null &&
         patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(stillOnBlocked, pattern) }
     }
   }
 
-  private fun triggerBlockExit(now: Long, stillBlockedCheck: () -> Boolean) {
-    if (now - lastBlockTimestamp < BLOCK_DEBOUNCE_MS) return
-    lastBlockTimestamp = now
+  override fun onKeyEvent(event: KeyEvent?): Boolean {
+    if (event == null) return false
+    val now = System.currentTimeMillis()
+    if (!strictModeConfig.isActiveAt(now)) {
+      synchronized(keyLock) {
+        volumeUpDownAt = 0L
+        volumeDownDownAt = 0L
+        consumedComboKeyCodes.clear()
+      }
+      return false
+    }
+
+    val keyCode = event.keyCode
+    if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
+      return false
+    }
+
+    synchronized(keyLock) {
+      if (volumeUpDownAt > 0L && now - volumeUpDownAt > VOLUME_HOLD_RESET_MS) {
+        volumeUpDownAt = 0L
+      }
+      if (volumeDownDownAt > 0L && now - volumeDownDownAt > VOLUME_HOLD_RESET_MS) {
+        volumeDownDownAt = 0L
+      }
+
+      return when (event.action) {
+        KeyEvent.ACTION_DOWN -> {
+          if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (volumeUpDownAt == 0L) volumeUpDownAt = now
+            if (volumeDownDownAt > 0L) {
+              consumedComboKeyCodes.add(keyCode)
+              true
+            } else {
+              false
+            }
+          } else {
+            if (volumeDownDownAt == 0L) volumeDownDownAt = now
+            if (volumeUpDownAt > 0L) {
+              consumedComboKeyCodes.add(keyCode)
+              true
+            } else {
+              false
+            }
+          }
+        }
+        KeyEvent.ACTION_UP -> {
+          if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            volumeUpDownAt = 0L
+          } else {
+            volumeDownDownAt = 0L
+          }
+          consumedComboKeyCodes.remove(keyCode)
+        }
+        else -> false
+      }
+    }
+  }
+
+  private fun syncKeyFilterFlag(shouldEnable: Boolean) {
+    if (!isServiceConnectedFlag || isKeyFilterEnabled == shouldEnable) return
+    mainHandler.post {
+      if (!isServiceConnectedFlag || isKeyFilterEnabled == shouldEnable) return@post
+      try {
+        val info = serviceInfo ?: return@post
+        val updatedFlags =
+          if (shouldEnable) {
+            info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+          } else {
+            info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+          }
+        if (info.flags != updatedFlags) {
+          info.flags = updatedFlags
+          serviceInfo = info
+        }
+        isKeyFilterEnabled = shouldEnable
+      } catch (_: Exception) {
+        // Ignore if service is mid-disconnect
+      }
+    }
+  }
+
+  private fun triggerBrowserBackOnly(now: Long, stillBlockedCheck: () -> Boolean) {
+    if (now - lastBrowserBlockTimestamp < BLOCK_DEBOUNCE_MS) return
+    lastBrowserBlockTimestamp = now
+
+    performGlobalAction(GLOBAL_ACTION_BACK)
+    mainHandler.postDelayed(
+      {
+        if (stillBlockedCheck()) {
+          // Retry one back step for multi-step redirects without closing/minimizing the browser
+          performGlobalAction(GLOBAL_ACTION_BACK)
+        }
+      },
+      450L,
+    )
+  }
+
+  private fun triggerTamperExit(now: Long, stillBlockedCheck: () -> Boolean) {
+    if (now - lastTamperBlockTimestamp < TAMPER_DEBOUNCE_MS) return
+    lastTamperBlockTimestamp = now
 
     performGlobalAction(GLOBAL_ACTION_BACK)
     mainHandler.postDelayed(
@@ -132,6 +247,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   override fun onInterrupt() = Unit
 
   override fun onDestroy() {
+    isServiceConnectedFlag = false
     mainHandler.removeCallbacksAndMessages(null)
     serviceScope.cancel()
     super.onDestroy()
@@ -184,7 +300,9 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   }
 
   companion object {
-    private const val BLOCK_DEBOUNCE_MS = 1000L
+    private const val BLOCK_DEBOUNCE_MS = 900L
+    private const val TAMPER_DEBOUNCE_MS = 600L
+    private const val VOLUME_HOLD_RESET_MS = 15_000L
     private const val MAX_NODES_TRAVERSAL = 90
 
     private val KNOWN_BROWSER_PACKAGES =
@@ -239,6 +357,28 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       while (splitter.hasNext()) {
         val componentName = ComponentName.unflattenFromString(splitter.next())
         if (componentName == expectedComponent) return true
+      }
+      return false
+    }
+
+    fun isVolumeShortcutEnabled(context: Context): Boolean {
+      val expectedComponent = ComponentName(context, UrlGuardAccessibilityService::class.java)
+      val targets =
+        try {
+          Settings.Secure.getString(
+            context.contentResolver,
+            "accessibility_shortcut_target_service",
+          )
+        } catch (_: Throwable) {
+          null
+        } ?: return false
+
+      val splitter = TextUtils.SimpleStringSplitter(':')
+      splitter.setString(targets)
+      while (splitter.hasNext()) {
+        val entry = splitter.next()
+        val parsed = ComponentName.unflattenFromString(entry)
+        if (parsed == expectedComponent) return true
       }
       return false
     }

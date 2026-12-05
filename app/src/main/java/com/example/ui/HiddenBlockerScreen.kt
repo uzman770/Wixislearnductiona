@@ -76,6 +76,7 @@ private val PRESET_BLOCKED_URLS =
 fun HiddenBlockerScreen(
   isBlockerEnabled: Boolean,
   isAccessibilityEnabled: Boolean,
+  isVolumeShortcutEnabled: Boolean,
   strictState: StrictUiState,
   blockedRules: List<BlockedRule>,
   ruleInput: String,
@@ -284,6 +285,29 @@ fun HiddenBlockerScreen(
                 ) {
                   Text(text = stringResource(R.string.open_accessibility_settings))
                 }
+              } else if (isVolumeShortcutEnabled) {
+                Text(
+                  text = stringResource(R.string.accessibility_shortcut_warning),
+                  style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                  color = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.testTag("accessibility_shortcut_warning_text"),
+                )
+                if (!isStrictLocked) {
+                  OutlinedButton(
+                    onClick = onOpenAccessibilitySettings,
+                    modifier =
+                      Modifier.minimumInteractiveComponentSize()
+                        .testTag("open_accessibility_shortcut_settings_button"),
+                  ) {
+                    Text(text = stringResource(R.string.open_accessibility_settings))
+                  }
+                }
+              } else {
+                Text(
+                  text = stringResource(R.string.accessibility_shortcut_tip),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             }
           }
