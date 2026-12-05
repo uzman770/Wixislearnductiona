@@ -25,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -195,7 +196,9 @@ fun StrictScheduleCard(
           )
           Spacer(modifier = Modifier.size(8.dp))
           Text(
-            text = "To: ${formatDateTime(strictState.draftEndMillis)}",
+            text =
+              if (isLockedActive) "Extend To: ${formatDateTime(strictState.draftEndMillis)}"
+              else "To: ${formatDateTime(strictState.draftEndMillis)}",
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             modifier = Modifier.weight(1f),
           )
@@ -278,11 +281,19 @@ fun StrictScheduleCard(
     val initialMillis =
       if (target == PickerTarget.START) strictState.draftStartMillis
       else strictState.draftEndMillis
+    val minAllowedMillis =
+      if (target == PickerTarget.END && isLockedActive) strictState.activeEndMillis
+      else null
+
     DateTimePickerFlowDialog(
       title =
-        if (target == PickerTarget.START) "Pick Start Date & Time"
-        else "Pick End Date & Time",
+        when {
+          target == PickerTarget.START -> "Pick Start Date & Time"
+          isLockedActive -> "Extend End Date & Time"
+          else -> "Pick End Date & Time"
+        },
       initialLocalMillis = initialMillis,
+      minExclusiveLocalMillis = minAllowedMillis,
       onDismiss = { activePickerTarget = null },
       onConfirm = { pickedMillis ->
         if (target == PickerTarget.START) {
@@ -301,29 +312,41 @@ fun StrictScheduleCard(
 private fun DateTimePickerFlowDialog(
   title: String,
   initialLocalMillis: Long,
+  minExclusiveLocalMillis: Long?,
   onDismiss: () -> Unit,
   onConfirm: (Long) -> Unit,
 ) {
+  val pinnedInitialMillis = remember { initialLocalMillis }
   val initialLocalCal =
-    remember(initialLocalMillis) {
-      Calendar.getInstance().apply { timeInMillis = initialLocalMillis }
+    remember(pinnedInitialMillis) {
+      Calendar.getInstance().apply { timeInMillis = pinnedInitialMillis }
     }
   val initialUtcMidnight =
-    remember(initialLocalMillis) {
-      Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-        .apply {
-          clear()
-          set(
-            initialLocalCal.get(Calendar.YEAR),
-            initialLocalCal.get(Calendar.MONTH),
-            initialLocalCal.get(Calendar.DAY_OF_MONTH),
-          )
+    remember(pinnedInitialMillis) { localMillisToUtcMidnight(pinnedInitialMillis) }
+
+  val minSelectableDates =
+    remember(minExclusiveLocalMillis) {
+      if (minExclusiveLocalMillis == null) {
+        object : SelectableDates {}
+      } else {
+        val minUtcMidnight = localMillisToUtcMidnight(minExclusiveLocalMillis)
+        val minCal = Calendar.getInstance().apply { timeInMillis = minExclusiveLocalMillis }
+        val minYear = minCal.get(Calendar.YEAR)
+        object : SelectableDates {
+          override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+            utcTimeMillis >= minUtcMidnight
+
+          override fun isSelectableYear(year: Int): Boolean = year >= minYear
         }
-        .timeInMillis
+      }
     }
 
   var step by remember { mutableStateOf(PickerStep.DATE) }
-  val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMidnight)
+  val datePickerState =
+    rememberDatePickerState(
+      initialSelectedDateMillis = initialUtcMidnight,
+      selectableDates = minSelectableDates,
+    )
   val timePickerState =
     rememberTimePickerState(
       initialHour = initialLocalCal.get(Calendar.HOUR_OF_DAY),
@@ -351,32 +374,47 @@ private fun DateTimePickerFlowDialog(
       )
     }
   } else {
+    val utcDateMillis = datePickerState.selectedDateMillis ?: initialUtcMidnight
+    val utcCal =
+      Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcDateMillis }
+    val combinedLocalMillis =
+      Calendar.getInstance()
+        .apply {
+          clear()
+          set(
+            utcCal.get(Calendar.YEAR),
+            utcCal.get(Calendar.MONTH),
+            utcCal.get(Calendar.DAY_OF_MONTH),
+            timePickerState.hour,
+            timePickerState.minute,
+            0,
+          )
+        }
+        .timeInMillis
+
+    val isTooEarly =
+      minExclusiveLocalMillis != null && combinedLocalMillis <= minExclusiveLocalMillis
+
     AlertDialog(
       onDismissRequest = onDismiss,
       title = { Text(text = title, style = MaterialTheme.typography.titleMedium) },
-      text = { TimePicker(state = timePickerState) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          TimePicker(state = timePickerState)
+          if (isTooEarly && minExclusiveLocalMillis != null) {
+            Text(
+              text =
+                "End time cannot be decreased. Pick a time after ${formatDateTime(minExclusiveLocalMillis)}.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      },
       confirmButton = {
         Button(
-          onClick = {
-            val utcDateMillis = datePickerState.selectedDateMillis ?: initialUtcMidnight
-            val utcCal =
-              Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                timeInMillis = utcDateMillis
-              }
-            val combinedLocal =
-              Calendar.getInstance().apply {
-                clear()
-                set(
-                  utcCal.get(Calendar.YEAR),
-                  utcCal.get(Calendar.MONTH),
-                  utcCal.get(Calendar.DAY_OF_MONTH),
-                  timePickerState.hour,
-                  timePickerState.minute,
-                  0,
-                )
-              }
-            onConfirm(combinedLocal.timeInMillis)
-          }
+          onClick = { onConfirm(combinedLocalMillis) },
+          enabled = !isTooEarly,
         ) {
           Text("Set")
         }
@@ -388,12 +426,31 @@ private fun DateTimePickerFlowDialog(
   }
 }
 
+private fun localMillisToUtcMidnight(localMillis: Long): Long {
+  val localCal = Calendar.getInstance().apply { timeInMillis = localMillis }
+  return Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    .apply {
+      clear()
+      set(
+        localCal.get(Calendar.YEAR),
+        localCal.get(Calendar.MONTH),
+        localCal.get(Calendar.DAY_OF_MONTH),
+      )
+    }
+    .timeInMillis
+}
+
 fun formatDateTime(millis: Long): String {
   val fmt = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
   return fmt.format(Date(millis))
 }
 
 private fun formatRemaining(remainingMillis: Long): String {
+  if (remainingMillis <= 0L) return "0s"
+  if (remainingMillis < 60_000L) {
+    val secs = (remainingMillis / 1_000L).coerceAtLeast(1L)
+    return "${secs}s"
+  }
   val totalMinutes = (remainingMillis / 60_000L).coerceAtLeast(1L)
   val days = totalMinutes / (60L * 24L)
   val hours = (totalMinutes % (60L * 24L)) / 60L

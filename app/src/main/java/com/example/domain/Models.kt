@@ -33,4 +33,41 @@ data class StrictModeConfig(
 
   fun isExpiredAt(nowMillis: Long): Boolean =
     isEnabled && endTimeMillis > 0L && nowMillis >= endTimeMillis
+
+  companion object {
+    fun validateScheduleUpdate(
+      current: StrictModeConfig,
+      startMillis: Long,
+      endMillis: Long,
+      nowMillis: Long,
+    ): Result<StrictModeConfig> {
+      if (endMillis <= startMillis) {
+        return Result.failure(IllegalArgumentException("End time must be after start time."))
+      }
+      if (endMillis <= nowMillis) {
+        return Result.failure(IllegalArgumentException("End time must be in the future."))
+      }
+      if (current.isActiveAt(nowMillis)) {
+        if (endMillis <= current.endTimeMillis) {
+          return Result.failure(
+            IllegalStateException("End time can only be extended later, never decreased.")
+          )
+        }
+        return Result.success(
+          StrictModeConfig(
+            isEnabled = true,
+            startTimeMillis = current.startTimeMillis,
+            endTimeMillis = endMillis,
+          )
+        )
+      }
+      return Result.success(
+        StrictModeConfig(
+          isEnabled = true,
+          startTimeMillis = startMillis,
+          endTimeMillis = endMillis,
+        )
+      )
+    }
+  }
 }

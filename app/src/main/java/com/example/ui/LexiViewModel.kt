@@ -44,7 +44,7 @@ data class StrictUiState(
   val isError: Boolean = false,
 ) {
   companion object {
-    const val DEFAULT_DURATION_MILLIS = 7L * 24L * 60L * 60L * 1000L
+    const val DEFAULT_DURATION_MILLIS = 60L * 60L * 1000L
   }
 }
 
@@ -91,8 +91,13 @@ class LexiViewModel(
   init {
     viewModelScope.launch {
       while (true) {
-        delay(15_000L)
-        _nowMillis.value = System.currentTimeMillis()
+        delay(1_000L)
+        val now = System.currentTimeMillis()
+        _nowMillis.value = now
+        if (blockerRepository.clearExpiredScheduleIfNeeded()) {
+          _draftStartMillis.value = null
+          _draftEndMillis.value = null
+        }
       }
     }
   }
@@ -159,6 +164,12 @@ class LexiViewModel(
 
   fun refreshClock() {
     _nowMillis.value = System.currentTimeMillis()
+    viewModelScope.launch {
+      if (blockerRepository.clearExpiredScheduleIfNeeded()) {
+        _draftStartMillis.value = null
+        _draftEndMillis.value = null
+      }
+    }
   }
 
   fun onSearchQueryChanged(newValue: String) {
@@ -265,16 +276,30 @@ class LexiViewModel(
   }
 
   fun setDraftStartMillis(millis: Long) {
+    if (strictUiState.value.isActiveNow) {
+      _strictFeedback.value = "Start time is locked while Strict Mode is active." to true
+      return
+    }
     _draftStartMillis.value = millis
     _strictFeedback.value = null
   }
 
   fun setDraftEndMillis(millis: Long) {
+    val state = strictUiState.value
+    if (state.isActiveNow && millis <= state.activeEndMillis) {
+      _strictFeedback.value = "End time cannot be decreased while Strict Mode is active." to true
+      return
+    }
     _draftEndMillis.value = millis
     _strictFeedback.value = null
   }
 
   fun applyStrictPreset(durationMillis: Long) {
+    val state = strictUiState.value
+    if (state.isActiveNow) {
+      _strictFeedback.value = "Cannot reset schedule while Strict Mode is active." to true
+      return
+    }
     val now = System.currentTimeMillis()
     _nowMillis.value = now
     _draftStartMillis.value = now

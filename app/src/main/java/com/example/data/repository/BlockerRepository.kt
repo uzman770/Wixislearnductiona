@@ -42,42 +42,33 @@ class BlockerRepository(
 
   suspend fun activateStrictSchedule(startMillis: Long, endMillis: Long): Result<Unit> {
     val now = nowProvider()
-    if (endMillis <= startMillis) {
-      return Result.failure(IllegalArgumentException("End time must be after start time."))
-    }
-    if (endMillis <= now) {
-      return Result.failure(IllegalArgumentException("End time must be in the future."))
-    }
-
     val current = vaultPreferences.getStrictModeConfig()
-    if (current.isActiveAt(now)) {
-      if (endMillis < current.endTimeMillis) {
-        return Result.failure(
-          IllegalStateException("Cannot shorten an active Strict Mode schedule.")
+    val validated =
+      StrictModeConfig.validateScheduleUpdate(
+          current = current,
+          startMillis = startMillis,
+          endMillis = endMillis,
+          nowMillis = now,
         )
-      }
-      vaultPreferences.saveStrictModeConfig(
-        StrictModeConfig(
-          isEnabled = true,
-          startTimeMillis = current.startTimeMillis,
-          endTimeMillis = endMillis,
-        )
-      )
-      vaultPreferences.setBlockerEnabled(true)
-      return Result.success(Unit)
-    }
+        .getOrElse {
+          return Result.failure(it)
+        }
 
-    vaultPreferences.saveStrictModeConfig(
-      StrictModeConfig(
-        isEnabled = true,
-        startTimeMillis = startMillis,
-        endTimeMillis = endMillis,
-      )
-    )
-    if (now >= startMillis) {
+    vaultPreferences.saveStrictModeConfig(validated)
+    if (now >= validated.startTimeMillis) {
       vaultPreferences.setBlockerEnabled(true)
     }
     return Result.success(Unit)
+  }
+
+  suspend fun clearExpiredScheduleIfNeeded(): Boolean {
+    val now = nowProvider()
+    val current = vaultPreferences.getStrictModeConfig()
+    if (current.isExpiredAt(now)) {
+      vaultPreferences.saveStrictModeConfig(StrictModeConfig(isEnabled = false))
+      return true
+    }
+    return false
   }
 
   suspend fun cancelStrictSchedule(): Result<Unit> {
