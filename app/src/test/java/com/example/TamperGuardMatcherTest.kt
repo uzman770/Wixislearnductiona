@@ -123,4 +123,21 @@ class TamperGuardMatcherTest {
       )
     )
   }
+
+  @Test
+  fun blocksDeviceAdminDeactivationScreenForQuickMeaning() {
+    assertTrue(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "com.android.settings",
+        visibleTexts =
+          listOf(
+            "Device admin apps",
+            "Quick Meaning",
+            "Deactivate this device admin app",
+            "Cancel",
+          ),
+        hasSwitchWidget = false,
+      )
+    )
+  }
 }

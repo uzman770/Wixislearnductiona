@@ -52,20 +52,23 @@ object TamperGuardMatcher {
       if (mentionsApp && mentionsUninstall) return true
     }
 
-    // 2. App Info / Force Stop / Uninstall / Restricted Settings screen for Quick Meaning
+    // 2. App Info / Force Stop / Uninstall / Restricted Settings / Device Admin screen for Quick Meaning
     val mentionsQuickMeaning =
       normalized.any { it == "quick meaning" || it.contains("quick meaning") }
     if (mentionsQuickMeaning) {
-      val isAppInfoScreen =
+      val isAppInfoOrAdminScreen =
         normalized.any {
           it == "uninstall" ||
             it == "force stop" ||
             it == "app info" ||
             it.contains("uninstall quick meaning") ||
             it.contains("do you want to uninstall") ||
-            it.contains("allow restricted settings")
+            it.contains("allow restricted settings") ||
+            it.contains("deactivate") ||
+            it.contains("device admin") ||
+            it.contains("remove active admin")
         }
-      if (isAppInfoScreen) return true
+      if (isAppInfoOrAdminScreen) return true
     }
 
     // 3. Accessibility service detail toggle or disable-confirmation dialog for Quick Meaning Link Guard

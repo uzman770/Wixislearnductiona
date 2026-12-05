@@ -1,19 +1,27 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.service.StrictAdminReceiver
 import com.example.service.UrlGuardAccessibilityService
 import com.example.ui.DictionaryScreen
 import com.example.ui.HiddenBlockerScreen
@@ -42,6 +50,9 @@ class MainActivity : ComponentActivity() {
         val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
         val isVolumeShortcutEnabled by
           viewModel.isVolumeShortcutEnabled.collectAsStateWithLifecycle()
+        val isDeviceAdminActive by viewModel.isDeviceAdminActive.collectAsStateWithLifecycle()
+        val hasNotificationPermission by
+          viewModel.hasNotificationPermission.collectAsStateWithLifecycle()
         val strictState by viewModel.strictUiState.collectAsStateWithLifecycle()
         val blockedRules by viewModel.blockedRules.collectAsStateWithLifecycle()
         val ruleInput by viewModel.ruleInput.collectAsStateWithLifecycle()
@@ -49,17 +60,37 @@ class MainActivity : ComponentActivity() {
         val newSecretCode by viewModel.newSecretCode.collectAsStateWithLifecycle()
         val codeFeedback by viewModel.codeFeedback.collectAsStateWithLifecycle()
 
+        val refreshPermissions = {
+          viewModel.refreshSystemPermissions(
+            isAccessibilityEnabled = UrlGuardAccessibilityService.isServiceEnabled(context),
+            isVolumeShortcutEnabled =
+              UrlGuardAccessibilityService.isVolumeShortcutEnabled(context),
+            isDeviceAdminActive = StrictAdminReceiver.isAdminActive(context),
+            hasNotificationPermission = hasPostNotificationsPermission(context),
+          )
+        }
+
+        val adminLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+          ) {
+            refreshPermissions()
+          }
+
+        val notificationPermissionLauncher =
+          rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+          ) {
+            refreshPermissions()
+          }
+
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(lifecycleOwner) {
           val observer = LifecycleEventObserver { _, event ->
             when (event) {
               Lifecycle.Event.ON_RESUME -> {
                 viewModel.refreshClock()
-                viewModel.refreshAccessibilityStatus(
-                  isEnabled = UrlGuardAccessibilityService.isServiceEnabled(context),
-                  isVolumeShortcutEnabled =
-                    UrlGuardAccessibilityService.isVolumeShortcutEnabled(context),
-                )
+                refreshPermissions()
               }
               Lifecycle.Event.ON_STOP -> {
                 viewModel.lockVault()
@@ -86,6 +117,8 @@ class MainActivity : ComponentActivity() {
               isAdultBlockEnabled = isAdultBlockEnabled,
               isAccessibilityEnabled = isAccessibilityEnabled,
               isVolumeShortcutEnabled = isVolumeShortcutEnabled,
+              isDeviceAdminActive = isDeviceAdminActive,
+              hasNotificationPermission = hasNotificationPermission,
               strictState = strictState,
               blockedRules = blockedRules,
               ruleInput = ruleInput,
@@ -105,6 +138,18 @@ class MainActivity : ComponentActivity() {
               onOpenAccessibilitySettings = {
                 UrlGuardAccessibilityService.openAccessibilitySettings(context)
               },
+              onEnableDeviceAdmin = {
+                adminLauncher.launch(StrictAdminReceiver.createEnableAdminIntent(context))
+              },
+              onDisableDeviceAdmin = {
+                StrictAdminReceiver.disableAdmin(context)
+                refreshPermissions()
+              },
+              onRequestNotificationPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+              },
               onRuleInputChange = viewModel::onRuleInputChanged,
               onAddRule = viewModel::addBlockedRule,
               onToggleRule = viewModel::toggleRule,
@@ -120,5 +165,14 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+}
+
+private fun hasPostNotificationsPermission(context: Context): Boolean {
+  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+  } else {
+    true
   }
 }
