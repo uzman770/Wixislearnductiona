@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">Quick Meaning</string>
+    <string name="api_key_toggle">API Key</string>
+    <string name="api_key_prompt">Paste your Groq API Key (gsk_…):</string>
+    <string name="api_key_placeholder">gsk_…</string>
+    <string name="save_key_button">Save</string>
+    <string name="search_placeholder">Type an English word…</string>
+    <string name="looking_up">Looking up…</string>
+    <string name="missing_key_prompt">Dictionary lookup is not configured yet.</string>
+
+    <string name="accessibility_service_label">Quick Meaning Link Guard</string>
+    <string name="accessibility_service_description">Monitors active browser address bars to prevent opening user-chosen blocked websites and links.</string>
+
+    <string name="vault_title">Blocked URLs</string>
+    <string name="vault_subtitle">Private guard • Auto-locks when closed</string>
+    <string name="vault_lock_now">Lock</string>
+    <string name="guard_toggle_title">URL Blocker Active</string>
+    <string name="guard_toggle_on">Blocking chosen URLs in browsers</string>
+    <string name="guard_toggle_off">Paused — no URLs are blocked</string>
+    <string name="accessibility_card_title">Browser Guard Permission</string>
+    <string name="accessibility_granted">Enabled and ready to block chosen URLs</string>
+    <string name="accessibility_needed">Required so Quick Meaning can close blocked links in browsers</string>
+    <string name="open_accessibility_settings">Open Settings</string>
+    <string name="add_url_title">Add URL or Website to Block</string>
+    <string name="add_url_placeholder">e.g. instagram.com or youtube.com/shorts</string>
+    <string name="add_url_button">Block URL</string>
+    <string name="blocked_list_heading">Blocked URLs</string>
+    <string name="blocked_list_empty">No blocked URLs yet.</string>
+    <string name="secret_code_heading">Secret Unlock Code</string>
+    <string name="secret_code_hint">Type this code in the word box to open this screen</string>
+    <string name="update_code_button">Update</string>
+    <string name="new_code_placeholder">New code (min 4 chars)</string>
+    <string name="hidden_api_key_heading">Groq API Key</string>
+    <string name="hidden_api_key_hint">Update or override the Groq key used for Quick Meaning lookups</string>
+    <string name="clear_key_button">Clear</string>
+    <string name="strict_mode_heading">Strict Mode Schedule</string>
+    <string name="strict_mode_desc_off">Locks blocking, blocks disabling permissions, and guards against uninstall in Settings during the schedule.</string>
+    <string name="strict_mode_enable_btn">Enable Strict Schedule</string>
+    <string name="strict_mode_update_btn">Update Schedule</string>
+    <string name="strict_mode_extend_btn">Extend End Time</string>
+    <string name="strict_mode_cancel_btn">Cancel Schedule</string>
+</resources>
