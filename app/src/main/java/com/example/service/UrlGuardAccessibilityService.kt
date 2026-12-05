@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.data.local.LexiDatabase
 import com.example.data.local.VaultPreferences
+import com.example.domain.AdultContentMatcher
 import com.example.domain.StrictModeConfig
 import com.example.domain.TamperGuardMatcher
 import com.example.domain.UrlRuleMatcher
@@ -31,6 +32,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   private val keyLock = Any()
 
   @Volatile private var isBlockerEnabled: Boolean = true
+  @Volatile private var isAdultBlockEnabled: Boolean = false
   @Volatile private var strictModeConfig: StrictModeConfig = StrictModeConfig()
   @Volatile private var enabledPatterns: List<String> = emptyList()
   @Volatile private var lastBrowserBlockTimestamp: Long = 0L
@@ -52,6 +54,9 @@ class UrlGuardAccessibilityService : AccessibilityService() {
 
     serviceScope.launch {
       prefs.isBlockerEnabled.collectLatest { enabled -> isBlockerEnabled = enabled }
+    }
+    serviceScope.launch {
+      prefs.isAdultBlockEnabled.collectLatest { enabled -> isAdultBlockEnabled = enabled }
     }
     serviceScope.launch {
       prefs.strictModeConfig.collectLatest { config ->
@@ -93,21 +98,44 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
 
-    // 2. Browser URL blocking: go back cleanly instead of exiting to Home / closing the browser
+    // 2. Browser URL & Adult Content Shield blocking (Back-only so the browser stays open)
     val patterns = enabledPatterns
-    if (patterns.isEmpty()) return
+    val effectiveAdultBlocking = isAdultBlockEnabled || isStrictActive
+    if (patterns.isEmpty() && !effectiveAdultBlocking) return
     if (!isBrowserOrWebContainer(pkg)) return
 
-    val detectedUrl = findActiveUrlText(root, pkg) ?: return
-    val matched = patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(detectedUrl, pattern) }
-    if (!matched) return
+    if (!isCurrentBrowserPageBlocked(root, pkg, patterns, effectiveAdultBlocking)) return
 
     triggerBrowserBackOnly(now) {
       val postBackRoot = rootInActiveWindow ?: return@triggerBrowserBackOnly false
-      val stillOnBlocked = findActiveUrlText(postBackRoot, pkg)
-      stillOnBlocked != null &&
-        patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(stillOnBlocked, pattern) }
+      val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
+      val postAdult = isAdultBlockEnabled || postStrict
+      isCurrentBrowserPageBlocked(postBackRoot, pkg, patterns, postAdult)
     }
+  }
+
+  private fun isCurrentBrowserPageBlocked(
+    root: AccessibilityNodeInfo,
+    pkg: String,
+    patterns: List<String>,
+    effectiveAdultBlocking: Boolean,
+  ): Boolean {
+    val detectedUrl = findActiveUrlText(root, pkg)
+    if (detectedUrl != null) {
+      if (patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(detectedUrl, pattern) }) {
+        return true
+      }
+      if (effectiveAdultBlocking && AdultContentMatcher.isAdultUrlOrQuery(detectedUrl)) {
+        return true
+      }
+    }
+    if (effectiveAdultBlocking) {
+      val pageTexts = collectBrowserPageTexts(root)
+      if (AdultContentMatcher.isAdultPageText(pageTexts)) {
+        return true
+      }
+    }
+    return false
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -242,6 +270,31 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
     return texts to hasSwitch
+  }
+
+  private fun collectBrowserPageTexts(root: AccessibilityNodeInfo): List<String> {
+    val texts = ArrayList<String>(24)
+    val stack = ArrayDeque<AccessibilityNodeInfo>()
+    stack.add(root)
+    var visited = 0
+    while (stack.isNotEmpty() && visited < MAX_NODES_TRAVERSAL && texts.size < 28) {
+      val node = stack.removeFirst()
+      visited++
+      if (!node.isFocused) {
+        val text = node.text?.toString()?.trim()
+        if (!text.isNullOrEmpty() && text.length in 3..120) {
+          texts.add(text)
+        }
+        val desc = node.contentDescription?.toString()?.trim()
+        if (!desc.isNullOrEmpty() && desc.length in 3..120) {
+          texts.add(desc)
+        }
+      }
+      for (i in 0 until node.childCount) {
+        node.getChild(i)?.let { stack.add(it) }
+      }
+    }
+    return texts
   }
 
   override fun onInterrupt() = Unit

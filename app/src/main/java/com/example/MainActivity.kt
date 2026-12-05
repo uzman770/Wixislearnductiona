@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         val currentApiKey by viewModel.currentApiKey.collectAsStateWithLifecycle()
         val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
         val isBlockerEnabled by viewModel.isBlockerEnabled.collectAsStateWithLifecycle()
+        val isAdultBlockEnabled by viewModel.isAdultBlockEnabled.collectAsStateWithLifecycle()
         val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
         val isVolumeShortcutEnabled by
           viewModel.isVolumeShortcutEnabled.collectAsStateWithLifecycle()
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
           } else {
             HiddenBlockerScreen(
               isBlockerEnabled = isBlockerEnabled,
+              isAdultBlockEnabled = isAdultBlockEnabled,
               isAccessibilityEnabled = isAccessibilityEnabled,
               isVolumeShortcutEnabled = isVolumeShortcutEnabled,
               strictState = strictState,
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
               apiKeyInput = apiKeyInput,
               apiKeyFeedback = apiKeyFeedback,
               onToggleBlocker = viewModel::setBlockerEnabled,
+              onToggleAdultBlock = viewModel::setAdultBlockEnabled,
               onSelectStrictStart = viewModel::setDraftStartMillis,
               onSelectStrictEnd = viewModel::setDraftEndMillis,
               onApplyStrictPreset = viewModel::applyStrictPreset,

@@ -126,6 +126,13 @@ class LexiViewModel(
       initialValue = true,
     )
 
+  val isAdultBlockEnabled: StateFlow<Boolean> =
+    blockerRepository.isAdultBlockEnabled.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = false,
+    )
+
   val strictUiState: StateFlow<StrictUiState> =
     combine(
         blockerRepository.strictModeConfig,
@@ -274,6 +281,14 @@ class LexiViewModel(
   fun setBlockerEnabled(enabled: Boolean) {
     viewModelScope.launch {
       blockerRepository.setBlockerEnabled(enabled).onFailure { err ->
+        _strictFeedback.value = (err.message ?: "Locked by Strict Mode.") to true
+      }
+    }
+  }
+
+  fun setAdultBlockEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      blockerRepository.setAdultBlockEnabled(enabled).onFailure { err ->
         _strictFeedback.value = (err.message ?: "Locked by Strict Mode.") to true
       }
     }

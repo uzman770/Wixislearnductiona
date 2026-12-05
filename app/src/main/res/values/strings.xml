@@ -17,6 +17,9 @@
     <string name="guard_toggle_title">URL Blocker Active</string>
     <string name="guard_toggle_on">Blocking chosen URLs in browsers</string>
     <string name="guard_toggle_off">Paused — no URLs are blocked</string>
+    <string name="adult_block_title">Block Adult Content</string>
+    <string name="adult_block_on">Automatically blocks adult sites, searches &amp; explicit pages</string>
+    <string name="adult_block_off">Off — only your custom URL list is blocked</string>
     <string name="accessibility_card_title">Browser Guard Permission</string>
     <string name="accessibility_granted">Enabled and ready to block chosen URLs</string>
     <string name="accessibility_needed">Required so Quick Meaning can navigate back from blocked links without closing the browser</string>

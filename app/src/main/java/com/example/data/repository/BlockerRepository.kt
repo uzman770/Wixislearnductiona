@@ -21,6 +21,8 @@ class BlockerRepository(
 
   val isBlockerEnabled: Flow<Boolean> = vaultPreferences.isBlockerEnabled
 
+  val isAdultBlockEnabled: Flow<Boolean> = vaultPreferences.isAdultBlockEnabled
+
   val strictModeConfig: Flow<StrictModeConfig> = vaultPreferences.strictModeConfig
 
   suspend fun matchesSecretCode(input: String): Boolean =
@@ -37,6 +39,18 @@ class BlockerRepository(
       )
     }
     vaultPreferences.setBlockerEnabled(enabled)
+    return Result.success(Unit)
+  }
+
+  suspend fun setAdultBlockEnabled(enabled: Boolean): Result<Unit> {
+    val now = nowProvider()
+    val strict = vaultPreferences.getStrictModeConfig()
+    if (!enabled && strict.isActiveAt(now)) {
+      return Result.failure(
+        IllegalStateException("Adult Content Shield cannot be turned off while Strict Mode is active.")
+      )
+    }
+    vaultPreferences.setAdultBlockEnabled(enabled)
     return Result.success(Unit)
   }
 
@@ -57,6 +71,7 @@ class BlockerRepository(
     vaultPreferences.saveStrictModeConfig(validated)
     if (now >= validated.startTimeMillis) {
       vaultPreferences.setBlockerEnabled(true)
+      vaultPreferences.setAdultBlockEnabled(true)
     }
     return Result.success(Unit)
   }

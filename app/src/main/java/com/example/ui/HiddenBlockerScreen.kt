@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
@@ -75,6 +76,7 @@ private val PRESET_BLOCKED_URLS =
 @Composable
 fun HiddenBlockerScreen(
   isBlockerEnabled: Boolean,
+  isAdultBlockEnabled: Boolean,
   isAccessibilityEnabled: Boolean,
   isVolumeShortcutEnabled: Boolean,
   strictState: StrictUiState,
@@ -87,6 +89,7 @@ fun HiddenBlockerScreen(
   apiKeyInput: String,
   apiKeyFeedback: String?,
   onToggleBlocker: (Boolean) -> Unit,
+  onToggleAdultBlock: (Boolean) -> Unit,
   onSelectStrictStart: (Long) -> Unit,
   onSelectStrictEnd: (Long) -> Unit,
   onApplyStrictPreset: (Long) -> Unit,
@@ -109,6 +112,7 @@ fun HiddenBlockerScreen(
   var showApiKey by remember { mutableStateOf(false) }
   val isStrictLocked = strictState.isActiveNow
   val effectiveBlockerChecked = isBlockerEnabled || isStrictLocked
+  val effectiveAdultChecked = isAdultBlockEnabled || isStrictLocked
 
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
@@ -208,6 +212,61 @@ fun HiddenBlockerScreen(
                 enabled = !isStrictLocked,
                 onCheckedChange = onToggleBlocker,
                 modifier = Modifier.testTag("guard_master_switch"),
+              )
+            }
+          }
+        }
+
+        // Built-in Block Adult Content Master Toggle (locked ON during active Strict Mode)
+        item {
+          Card(
+            shape = MaterialTheme.shapes.large,
+            colors =
+              CardDefaults.cardColors(
+                containerColor =
+                  if (effectiveAdultChecked)
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                  else MaterialTheme.colorScheme.surface
+              ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth().testTag("adult_block_card"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(18.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              Icon(
+                imageVector = if (isStrictLocked) Icons.Rounded.Lock else Icons.Rounded.VerifiedUser,
+                contentDescription = null,
+                tint =
+                  if (effectiveAdultChecked) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.adult_block_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text =
+                    when {
+                      isStrictLocked ->
+                        "Locked ON until ${formatDateTime(strictState.activeEndMillis)}"
+                      isAdultBlockEnabled -> stringResource(R.string.adult_block_on)
+                      else -> stringResource(R.string.adult_block_off)
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = effectiveAdultChecked,
+                enabled = !isStrictLocked,
+                onCheckedChange = onToggleAdultBlock,
+                modifier = Modifier.testTag("adult_block_switch"),
               )
             }
           }

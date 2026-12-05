@@ -23,6 +23,7 @@ class VaultPreferences(private val context: Context) {
   private object Keys {
     val SECRET_CODE_HASH = stringPreferencesKey("secret_code_hash")
     val IS_BLOCKER_ENABLED = booleanPreferencesKey("is_blocker_enabled")
+    val ADULT_BLOCK_ENABLED = booleanPreferencesKey("adult_block_enabled")
     val GROQ_API_KEY = stringPreferencesKey("groq_api_key")
     val STRICT_MODE_ENABLED = booleanPreferencesKey("strict_mode_enabled")
     val STRICT_START_MILLIS = longPreferencesKey("strict_start_millis")
@@ -31,6 +32,9 @@ class VaultPreferences(private val context: Context) {
 
   val isBlockerEnabled: Flow<Boolean> =
     context.vaultDataStore.data.map { prefs -> prefs[Keys.IS_BLOCKER_ENABLED] ?: true }
+
+  val isAdultBlockEnabled: Flow<Boolean> =
+    context.vaultDataStore.data.map { prefs -> prefs[Keys.ADULT_BLOCK_ENABLED] ?: false }
 
   val groqApiKey: Flow<String> =
     context.vaultDataStore.data.map { prefs ->
@@ -85,6 +89,10 @@ class VaultPreferences(private val context: Context) {
 
   suspend fun setBlockerEnabled(enabled: Boolean) {
     context.vaultDataStore.edit { prefs -> prefs[Keys.IS_BLOCKER_ENABLED] = enabled }
+  }
+
+  suspend fun setAdultBlockEnabled(enabled: Boolean) {
+    context.vaultDataStore.edit { prefs -> prefs[Keys.ADULT_BLOCK_ENABLED] = enabled }
   }
 
   companion object {
