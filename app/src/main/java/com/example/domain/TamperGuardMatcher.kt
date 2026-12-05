@@ -42,33 +42,33 @@ object TamperGuardMatcher {
       return mentionsThisService && mentionsShortcutOrTurnOff
     }
 
-    // 1. Package Installer uninstall confirmation dialog for Quick Meaning
+    // 1. Package Installer uninstall, update, or install confirmation dialog for Quick Meaning
     if (pkg.lowercase().contains("packageinstaller")) {
       val mentionsApp = joined.contains("quick meaning")
-      val mentionsUninstall =
+      val mentionsProtectedAction =
         joined.contains("uninstall") ||
           joined.contains("remove") ||
-          joined.contains("delete")
-      if (mentionsApp && mentionsUninstall) return true
+          joined.contains("delete") ||
+          joined.contains("update") ||
+          joined.contains("install") ||
+          joined.contains("reinstall")
+      if (mentionsApp && mentionsProtectedAction) return true
     }
 
-    // 2. App Info / Force Stop / Uninstall / Restricted Settings / Device Admin screen for Quick Meaning
+    // 2. App Info / Force Stop / Uninstall / Restricted Settings screen for Quick Meaning
     val mentionsQuickMeaning =
       normalized.any { it == "quick meaning" || it.contains("quick meaning") }
     if (mentionsQuickMeaning) {
-      val isAppInfoOrAdminScreen =
+      val isAppInfoScreen =
         normalized.any {
           it == "uninstall" ||
             it == "force stop" ||
             it == "app info" ||
             it.contains("uninstall quick meaning") ||
             it.contains("do you want to uninstall") ||
-            it.contains("allow restricted settings") ||
-            it.contains("deactivate") ||
-            it.contains("device admin") ||
-            it.contains("remove active admin")
+            it.contains("allow restricted settings")
         }
-      if (isAppInfoOrAdminScreen) return true
+      if (isAppInfoScreen) return true
     }
 
     // 3. Accessibility service detail toggle or disable-confirmation dialog for Quick Meaning Link Guard

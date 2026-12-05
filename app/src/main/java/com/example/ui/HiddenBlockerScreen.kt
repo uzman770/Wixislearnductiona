@@ -79,8 +79,6 @@ fun HiddenBlockerScreen(
   isAdultBlockEnabled: Boolean,
   isAccessibilityEnabled: Boolean,
   isVolumeShortcutEnabled: Boolean,
-  isDeviceAdminActive: Boolean,
-  hasNotificationPermission: Boolean,
   strictState: StrictUiState,
   blockedRules: List<BlockedRule>,
   ruleInput: String,
@@ -98,9 +96,6 @@ fun HiddenBlockerScreen(
   onEnableOrUpdateStrict: () -> Unit,
   onCancelStrict: () -> Unit,
   onOpenAccessibilitySettings: () -> Unit,
-  onEnableDeviceAdmin: () -> Unit,
-  onDisableDeviceAdmin: () -> Unit,
-  onRequestNotificationPermission: () -> Unit,
   onRuleInputChange: (String) -> Unit,
   onAddRule: (String?) -> Unit,
   onToggleRule: (Int, Boolean) -> Unit,
@@ -174,9 +169,7 @@ fun HiddenBlockerScreen(
               isAccessibilityEnabled = false,
               isVolumeShortcutEnabled = isVolumeShortcutEnabled,
               isStrictLocked = isStrictLocked,
-              hasNotificationPermission = hasNotificationPermission,
               onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-              onRequestNotificationPermission = onRequestNotificationPermission,
             )
           }
         }
@@ -310,22 +303,9 @@ fun HiddenBlockerScreen(
               isAccessibilityEnabled = true,
               isVolumeShortcutEnabled = isVolumeShortcutEnabled,
               isStrictLocked = isStrictLocked,
-              hasNotificationPermission = hasNotificationPermission,
               onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-              onRequestNotificationPermission = onRequestNotificationPermission,
             )
           }
-        }
-
-        // OS Uninstall Lock (Device Admin) Card — persists across APK updates
-        item {
-          UninstallLockCard(
-            isDeviceAdminActive = isDeviceAdminActive,
-            isStrictLocked = isStrictLocked,
-            activeEndMillis = strictState.activeEndMillis,
-            onEnableDeviceAdmin = onEnableDeviceAdmin,
-            onDisableDeviceAdmin = onDisableDeviceAdmin,
-          )
         }
 
         // Add URL Rule Card
@@ -723,15 +703,12 @@ private fun BlockedRuleRow(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowserGuardPermissionCard(
   isAccessibilityEnabled: Boolean,
   isVolumeShortcutEnabled: Boolean,
   isStrictLocked: Boolean,
-  hasNotificationPermission: Boolean,
   onOpenAccessibilitySettings: () -> Unit,
-  onRequestNotificationPermission: () -> Unit,
 ) {
   Card(
     shape = MaterialTheme.shapes.large,
@@ -793,6 +770,13 @@ private fun BrowserGuardPermissionCard(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Button(
+          onClick = onOpenAccessibilitySettings,
+          modifier =
+            Modifier.minimumInteractiveComponentSize().testTag("open_accessibility_button"),
+        ) {
+          Text(text = stringResource(R.string.open_accessibility_settings))
+        }
       } else if (isVolumeShortcutEnabled) {
         Text(
           text = stringResource(R.string.accessibility_shortcut_warning),
@@ -800,27 +784,7 @@ private fun BrowserGuardPermissionCard(
           color = MaterialTheme.colorScheme.error,
           modifier = Modifier.testTag("accessibility_shortcut_warning_text"),
         )
-      } else {
-        Text(
-          text = stringResource(R.string.accessibility_shortcut_tip),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        if (!isAccessibilityEnabled) {
-          Button(
-            onClick = onOpenAccessibilitySettings,
-            modifier =
-              Modifier.minimumInteractiveComponentSize().testTag("open_accessibility_button"),
-          ) {
-            Text(text = stringResource(R.string.open_accessibility_settings))
-          }
-        } else if (isVolumeShortcutEnabled && !isStrictLocked) {
+        if (!isStrictLocked) {
           OutlinedButton(
             onClick = onOpenAccessibilitySettings,
             modifier =
@@ -830,113 +794,12 @@ private fun BrowserGuardPermissionCard(
             Text(text = stringResource(R.string.open_accessibility_settings))
           }
         }
-
-        if (!hasNotificationPermission) {
-          OutlinedButton(
-            onClick = onRequestNotificationPermission,
-            modifier =
-              Modifier.minimumInteractiveComponentSize().testTag("enable_update_alerts_button"),
-          ) {
-            Text(text = stringResource(R.string.enable_update_alerts))
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun UninstallLockCard(
-  isDeviceAdminActive: Boolean,
-  isStrictLocked: Boolean,
-  activeEndMillis: Long,
-  onEnableDeviceAdmin: () -> Unit,
-  onDisableDeviceAdmin: () -> Unit,
-) {
-  Card(
-    shape = MaterialTheme.shapes.large,
-    colors =
-      CardDefaults.cardColors(
-        containerColor =
-          if (isDeviceAdminActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-          else MaterialTheme.colorScheme.surface
-      ),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("uninstall_lock_card"),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(18.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector =
-              if (isDeviceAdminActive) Icons.Rounded.Lock else Icons.Rounded.Shield,
-            contentDescription = null,
-            tint =
-              if (isDeviceAdminActive) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text = stringResource(R.string.uninstall_lock_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color =
-            if (isDeviceAdminActive) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-          Text(
-            text = if (isDeviceAdminActive) "ACTIVE" else "OFF",
-            style = MaterialTheme.typography.labelSmall,
-            color =
-              if (isDeviceAdminActive) MaterialTheme.colorScheme.onPrimary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-          )
-        }
-      }
-
-      Text(
-        text =
-          when {
-            isDeviceAdminActive && isStrictLocked ->
-              "Locked ON until ${formatDateTime(activeEndMillis)} — blocks uninstalling even after app updates."
-            isDeviceAdminActive -> stringResource(R.string.uninstall_lock_active)
-            else -> stringResource(R.string.uninstall_lock_off)
-          },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-
-      if (!isDeviceAdminActive) {
-        Button(
-          onClick = onEnableDeviceAdmin,
-          modifier =
-            Modifier.minimumInteractiveComponentSize().testTag("enable_uninstall_lock_button"),
-        ) {
-          Text(text = stringResource(R.string.uninstall_lock_enable_btn))
-        }
-      } else if (!isStrictLocked) {
-        OutlinedButton(
-          onClick = onDisableDeviceAdmin,
-          modifier =
-            Modifier.minimumInteractiveComponentSize().testTag("disable_uninstall_lock_button"),
-        ) {
-          Text(text = stringResource(R.string.uninstall_lock_disable_btn))
-        }
+      } else {
+        Text(
+          text = stringResource(R.string.accessibility_shortcut_tip),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
   }

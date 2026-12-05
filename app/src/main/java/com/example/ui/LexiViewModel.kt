@@ -74,12 +74,6 @@ class LexiViewModel(
   private val _isVolumeShortcutEnabled = MutableStateFlow(false)
   val isVolumeShortcutEnabled: StateFlow<Boolean> = _isVolumeShortcutEnabled.asStateFlow()
 
-  private val _isDeviceAdminActive = MutableStateFlow(false)
-  val isDeviceAdminActive: StateFlow<Boolean> = _isDeviceAdminActive.asStateFlow()
-
-  private val _hasNotificationPermission = MutableStateFlow(true)
-  val hasNotificationPermission: StateFlow<Boolean> = _hasNotificationPermission.asStateFlow()
-
   private val _ruleInput = MutableStateFlow("")
   val ruleInput: StateFlow<String> = _ruleInput.asStateFlow()
 
@@ -264,16 +258,9 @@ class LexiViewModel(
     }
   }
 
-  fun refreshSystemPermissions(
-    isAccessibilityEnabled: Boolean,
-    isVolumeShortcutEnabled: Boolean,
-    isDeviceAdminActive: Boolean,
-    hasNotificationPermission: Boolean,
-  ) {
-    _isAccessibilityEnabled.value = isAccessibilityEnabled
+  fun refreshAccessibilityStatus(isEnabled: Boolean, isVolumeShortcutEnabled: Boolean = false) {
+    _isAccessibilityEnabled.value = isEnabled
     _isVolumeShortcutEnabled.value = isVolumeShortcutEnabled
-    _isDeviceAdminActive.value = isDeviceAdminActive
-    _hasNotificationPermission.value = hasNotificationPermission
   }
 
   fun lockVault() {

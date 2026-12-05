@@ -125,17 +125,27 @@ class TamperGuardMatcherTest {
   }
 
   @Test
-  fun blocksDeviceAdminDeactivationScreenForQuickMeaning() {
+  fun blocksPackageInstallerUpdateAndInstallPromptsForQuickMeaning_butAllowsOtherApps() {
     assertTrue(
       TamperGuardMatcher.isTamperScreen(
-        pkg = "com.android.settings",
-        visibleTexts =
-          listOf(
-            "Device admin apps",
-            "Quick Meaning",
-            "Deactivate this device admin app",
-            "Cancel",
-          ),
+        pkg = "com.google.android.packageinstaller",
+        visibleTexts = listOf("Quick Meaning", "Do you want to update this app?", "Cancel", "Update"),
+        hasSwitchWidget = false,
+      )
+    )
+
+    assertTrue(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "com.samsung.android.packageinstaller",
+        visibleTexts = listOf("Quick Meaning", "Install", "Cancel"),
+        hasSwitchWidget = false,
+      )
+    )
+
+    assertFalse(
+      TamperGuardMatcher.isTamperScreen(
+        pkg = "com.google.android.packageinstaller",
+        visibleTexts = listOf("Calculator", "Do you want to update this app?", "Cancel", "Update"),
         hasSwitchWidget = false,
       )
     )
