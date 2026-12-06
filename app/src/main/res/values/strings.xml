@@ -17,12 +17,12 @@
     <string name="guard_toggle_title">URL Blocker Active</string>
     <string name="guard_toggle_on">Blocking chosen URLs in browsers</string>
     <string name="guard_toggle_off">Paused — no URLs are blocked</string>
-    <string name="adult_block_title">Block Adult Content</string>
-    <string name="adult_block_on">Automatically blocks adult sites, searches &amp; explicit pages</string>
-    <string name="adult_block_off">Off — only your custom URL list is blocked</string>
+    <string name="adult_block_title">Clean Focus Filter</string>
+    <string name="adult_block_on">Auto-blocks impulsive sites, off-track searches &amp; unaligned pages</string>
+    <string name="adult_block_off">Off — only your custom URL list is guarded</string>
     <string name="accessibility_card_title">Browser Guard Permission</string>
-    <string name="accessibility_granted">Enabled and ready to block chosen URLs</string>
-    <string name="accessibility_needed">Required so Quick Meaning can close blocked tabs without closing the browser</string>
+    <string name="accessibility_granted">Enabled and ready to guard chosen URLs</string>
+    <string name="accessibility_needed">Required so Quick Meaning can automatically close blocked tabs</string>
     <string name="accessibility_shortcut_warning">Volume-key shortcut is ON: Holding Volume Up + Down for 3 seconds can turn off Link Guard at the OS level. Open Settings and turn OFF “Quick Meaning Link Guard shortcut”.</string>
     <string name="accessibility_shortcut_tip">Tip: Keep “Quick Meaning Link Guard shortcut” (Hold volume keys) OFF in Accessibility Settings so hardware keys cannot disable protection.</string>
     <string name="accessibility_update_note">Note: When updating the app manually outside Strict Mode, Android resets Accessibility for safety—re-enable it here after updating.</string>
