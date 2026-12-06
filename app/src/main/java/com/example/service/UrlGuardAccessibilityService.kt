@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -37,7 +38,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   @Volatile private var strictModeConfig: StrictModeConfig = StrictModeConfig()
   @Volatile private var enabledPatterns: List<String> = emptyList()
   @Volatile private var lastBrowserBlockTimestamp: Long = 0L
-  @Volatile private var tabCloseInFlightUntil: Long = 0L
+  @Volatile private var redirectInFlightUntil: Long = 0L
   @Volatile private var lastTamperBlockTimestamp: Long = 0L
   @Volatile private var isKeyFilterEnabled: Boolean = false
   @Volatile private var isServiceConnectedFlag: Boolean = false
@@ -101,35 +102,40 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
 
-    // 2. Browser URL & Adult Content Shield blocking (simply closes the tab, or Back fallback)
-    if (now < tabCloseInFlightUntil) return
+    // 2. Browser URL & Clean Focus Filter: redirect blocked tab in-place to REDIRECT_URL
+    if (now < redirectInFlightUntil) return
     val patterns = if (effectiveCustomBlocking) enabledPatterns else emptyList()
     if (patterns.isEmpty() && !effectiveAdultBlocking) return
     if (!isBrowserOrWebContainer(pkg)) return
 
     val detectedUrl = findActiveUrlText(root, pkg)
+    if (isRedirectTargetUrl(detectedUrl)) {
+      redirectInFlightUntil = 0L
+      return
+    }
+
     val pageTexts = if (effectiveAdultBlocking) collectBrowserPageTexts(root) else emptyList()
     if (!isCurrentBrowserPageBlocked(detectedUrl, pageTexts, patterns, effectiveAdultBlocking)) {
       return
     }
 
-    val blockedHost = extractHostHint(detectedUrl)
-    val blockedHintTexts = pageTexts.take(4)
-    triggerSimpleTabClose(
-      now = now,
-      pkg = pkg,
-      blockedHost = blockedHost,
-      blockedHints = blockedHintTexts,
-    ) {
-      val postRoot = rootInActiveWindow ?: return@triggerSimpleTabClose false
+    triggerInTabRedirect(now = now, pkg = pkg) {
+      val postRoot = rootInActiveWindow ?: return@triggerInTabRedirect false
+      val postUrl = findActiveUrlText(postRoot, pkg)
+      if (isRedirectTargetUrl(postUrl)) return@triggerInTabRedirect false
+
       val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
       val postCustom = isBlockerEnabled || postStrict
       val postAdult = isAdultBlockEnabled || postStrict
       val postPatterns = if (postCustom) enabledPatterns else emptyList()
-      val postUrl = findActiveUrlText(postRoot, pkg)
       val postPageTexts = if (postAdult) collectBrowserPageTexts(postRoot) else emptyList()
       isCurrentBrowserPageBlocked(postUrl, postPageTexts, postPatterns, postAdult)
     }
+  }
+
+  private fun isRedirectTargetUrl(urlText: String?): Boolean {
+    val lowered = urlText?.trim()?.lowercase() ?: return false
+    return lowered.contains(REDIRECT_URL_MATCH_TOKEN)
   }
 
   private fun isCurrentBrowserPageBlocked(
@@ -138,6 +144,8 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     patterns: List<String>,
     effectiveAdultBlocking: Boolean,
   ): Boolean {
+    if (isRedirectTargetUrl(detectedUrl)) return false
+
     if (detectedUrl != null) {
       if (patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(detectedUrl, pattern) }) {
         return true
@@ -233,53 +241,104 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun triggerSimpleTabClose(
+  private fun triggerInTabRedirect(
     now: Long,
     pkg: String,
-    blockedHost: String?,
-    blockedHints: List<String>,
     stillBlockedCheck: () -> Boolean,
   ) {
     if (now - lastBrowserBlockTimestamp < BLOCK_DEBOUNCE_MS) return
     lastBrowserBlockTimestamp = now
 
     val root = rootInActiveWindow
-    val tabSwitcherBtn = if (root != null) findTabSwitcherButton(root, pkg) else null
-    if (tabSwitcherBtn != null && performClickOnNode(tabSwitcherBtn)) {
-      tabCloseInFlightUntil = now + TAB_CLOSE_IN_FLIGHT_MS
+    val urlNode = if (root != null) findActiveUrlNode(root, pkg) else null
+    if (urlNode != null && performClickOnNode(urlNode)) {
+      redirectInFlightUntil = now + REDIRECT_IN_FLIGHT_MS
       mainHandler.postDelayed(
         {
-          val switcherRoot = rootInActiveWindow
-          val closeBtn =
-            if (switcherRoot != null) {
-              findActiveTabCloseButton(switcherRoot, blockedHost, blockedHints)
+          val focusedRoot = rootInActiveWindow
+          val inputNode =
+            focusedRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+              ?: if (focusedRoot != null) findActiveUrlNode(focusedRoot, pkg, allowFocused = true)
+              else null
+
+          val textSet =
+            if (inputNode != null && inputNode.isEditable) {
+              val args =
+                Bundle().apply {
+                  putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    REDIRECT_URL,
+                  )
+                }
+              inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             } else {
-              null
+              false
             }
-          if (closeBtn != null && performClickOnNode(closeBtn)) {
-            mainHandler.postDelayed(
-              {
-                tabCloseInFlightUntil = 0L
-                if (stillBlockedCheck()) {
-                  performBackFallback(stillBlockedCheck)
-                }
-              },
-              280L,
-            )
-          } else {
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            mainHandler.postDelayed(
-              {
-                tabCloseInFlightUntil = 0L
-                if (stillBlockedCheck()) {
-                  performBackFallback(stillBlockedCheck)
-                }
-              },
-              260L,
-            )
+
+          if (!textSet) {
+            redirectInFlightUntil = 0L
+            performBackFallback(stillBlockedCheck)
+            return@postDelayed
           }
+
+          // Give the omnibox a moment to register the pasted URL before submitting
+          mainHandler.postDelayed(
+            {
+              val submitRoot = rootInActiveWindow
+              val submitNode =
+                submitRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                  ?: if (submitRoot != null) findActiveUrlNode(submitRoot, pkg, allowFocused = true)
+                  else inputNode
+
+              val imeEntered =
+                if (submitNode != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                  submitNode.performAction(
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                  )
+                } else {
+                  false
+                }
+
+              if (!imeEntered && submitRoot != null) {
+                val suggestion = findOmniboxRedirectSuggestion(submitRoot)
+                if (suggestion != null) {
+                  performClickOnNode(suggestion)
+                }
+              }
+
+              // Secondary check in case IME_ENTER returned true without submitting the omnibox
+              mainHandler.postDelayed(
+                {
+                  val postSubmitRoot = rootInActiveWindow
+                  val stillFocusedInput = postSubmitRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                  if (
+                    postSubmitRoot != null &&
+                      stillFocusedInput != null &&
+                      isRedirectTargetUrl(stillFocusedInput.text?.toString())
+                  ) {
+                    val suggestion = findOmniboxRedirectSuggestion(postSubmitRoot)
+                    if (suggestion != null) {
+                      performClickOnNode(suggestion)
+                    }
+                  }
+                },
+                260L,
+              )
+
+              mainHandler.postDelayed(
+                {
+                  redirectInFlightUntil = 0L
+                  if (stillBlockedCheck()) {
+                    performBackFallback(stillBlockedCheck)
+                  }
+                },
+                900L,
+              )
+            },
+            90L,
+          )
         },
-        360L,
+        190L,
       )
       return
     }
@@ -288,7 +347,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   }
 
   private fun performBackFallback(stillBlockedCheck: () -> Boolean) {
-    tabCloseInFlightUntil = 0L
+    redirectInFlightUntil = 0L
     performGlobalAction(GLOBAL_ACTION_BACK)
     mainHandler.postDelayed(
       {
@@ -384,6 +443,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   private fun findActiveUrlNode(
     root: AccessibilityNodeInfo,
     pkg: String,
+    allowFocused: Boolean = false,
   ): AccessibilityNodeInfo? {
     val specificIds = BROWSER_URL_IDS[pkg]
     if (specificIds != null) {
@@ -391,7 +451,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
         val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
         for (node in nodes) {
           val text = node.text?.toString()
-          if (!node.isFocused && !text.isNullOrBlank()) {
+          if ((allowFocused || !node.isFocused) && !text.isNullOrBlank()) {
             return node
           }
         }
@@ -407,7 +467,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       visited++
       val viewId = current.viewIdResourceName?.lowercase() ?: ""
       if (
-        !current.isFocused &&
+        (allowFocused || !current.isFocused) &&
           (viewId.contains("url_bar") ||
             viewId.contains("location_bar") ||
             viewId.contains("omnibar") ||
@@ -424,156 +484,25 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     return null
   }
 
-  private fun findTabSwitcherButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? {
-    val specificIds = BROWSER_TAB_SWITCHER_IDS[pkg]
-    if (specificIds != null) {
-      for (viewId in specificIds) {
-        val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
-        for (node in nodes) {
-          if (node.isVisibleToUser) return node
-        }
-      }
-    }
-
+  private fun findOmniboxRedirectSuggestion(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
     val stack = ArrayDeque<AccessibilityNodeInfo>()
     stack.add(root)
     var visited = 0
     while (stack.isNotEmpty() && visited < MAX_NODES_TRAVERSAL) {
       val node = stack.removeFirst()
       visited++
-      val viewId = node.viewIdResourceName?.lowercase() ?: ""
-      val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-      val isTabSwitcherId =
-        viewId.contains("tab_switcher") ||
-          viewId.contains("tab_counter") ||
-          viewId.endsWith(":id/tabs_button") ||
-          viewId.endsWith(":id/tabsbutton")
-      val isTabSwitcherDesc =
-        desc.contains("switch or close tabs") ||
-          desc == "tabs" ||
-          desc.startsWith("open tabs")
-      if (node.isVisibleToUser && (isTabSwitcherId || isTabSwitcherDesc)) {
-        return node
+      if (!node.isEditable && !node.isFocused && node.isVisibleToUser) {
+        val text = node.text?.toString()?.lowercase() ?: ""
+        val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+        if (text.contains(REDIRECT_HOST_TOKEN) || desc.contains(REDIRECT_HOST_TOKEN)) {
+          return node
+        }
       }
       for (i in 0 until node.childCount) {
         node.getChild(i)?.let { stack.add(it) }
       }
     }
     return null
-  }
-
-  private fun findActiveTabCloseButton(
-    switcherRoot: AccessibilityNodeInfo,
-    blockedHost: String?,
-    blockedHints: List<String>,
-  ): AccessibilityNodeInfo? {
-    val candidates = ArrayList<AccessibilityNodeInfo>(8)
-    val stack = ArrayDeque<AccessibilityNodeInfo>()
-    stack.add(switcherRoot)
-    var visited = 0
-    while (stack.isNotEmpty() && visited < MAX_TAB_GRID_NODES) {
-      val node = stack.removeFirst()
-      visited++
-      val viewId = node.viewIdResourceName?.lowercase() ?: ""
-      val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-      val isCloseAll = desc.contains("close all") || viewId.contains("close_all")
-      val isCloseControl =
-        !isCloseAll &&
-          node.isVisibleToUser &&
-          (viewId.endsWith(":id/action_button") ||
-            viewId.contains("close_button") ||
-            viewId.contains("tab_close") ||
-            viewId.contains("close_tab") ||
-            (desc.startsWith("close ") && desc.contains("tab")) ||
-            desc == "close tab")
-      if (isCloseControl) {
-        candidates.add(node)
-      }
-      for (i in 0 until node.childCount) {
-        node.getChild(i)?.let { stack.add(it) }
-      }
-    }
-
-    if (candidates.isEmpty()) return null
-
-    // 1. Prefer close button whose own description or ancestor tab card matches selected/blocked tab
-    val loweredHints =
-      blockedHints.map { it.trim().lowercase() }.filter { it.length >= 4 }.take(3)
-    for (candidate in candidates) {
-      val candidateDesc = candidate.contentDescription?.toString()?.lowercase() ?: ""
-      if (blockedHost != null && candidateDesc.contains(blockedHost)) return candidate
-      if (loweredHints.any { hint -> candidateDesc.contains(hint) }) return candidate
-
-      var ancestor: AccessibilityNodeInfo? = candidate.parent
-      var depth = 0
-      while (ancestor != null && depth < 4) {
-        val stateDesc =
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ancestor.stateDescription?.toString()?.lowercase() ?: ""
-          } else {
-            ""
-          }
-        val ancestorDesc = ancestor.contentDescription?.toString()?.lowercase() ?: ""
-        val ancestorText = ancestor.text?.toString()?.lowercase() ?: ""
-        if (
-          ancestor.isSelected ||
-            stateDesc.contains("selected") ||
-            ancestorDesc.contains("selected") ||
-            ancestorDesc.contains("current tab")
-        ) {
-          return candidate
-        }
-        if (
-          blockedHost != null &&
-            (ancestorDesc.contains(blockedHost) || ancestorText.contains(blockedHost))
-        ) {
-          return candidate
-        }
-        if (
-          loweredHints.any { hint -> ancestorDesc.contains(hint) || ancestorText.contains(hint) }
-        ) {
-          return candidate
-        }
-        if (
-          depth in 1..2 && nodeSubtreeContainsHint(ancestor, blockedHost, loweredHints)
-        ) {
-          return candidate
-        }
-        ancestor = ancestor.parent
-        depth++
-      }
-    }
-
-    // 2. If only a single tab is open in the switcher, close it directly
-    if (candidates.size == 1) return candidates.first()
-
-    return null
-  }
-
-  private fun nodeSubtreeContainsHint(
-    root: AccessibilityNodeInfo,
-    blockedHost: String?,
-    loweredHints: List<String>,
-  ): Boolean {
-    val stack = ArrayDeque<AccessibilityNodeInfo>()
-    stack.add(root)
-    var visited = 0
-    while (stack.isNotEmpty() && visited < 12) {
-      val node = stack.removeFirst()
-      visited++
-      val text = node.text?.toString()?.lowercase() ?: ""
-      val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-      if (blockedHost != null && (text.contains(blockedHost) || desc.contains(blockedHost))) {
-        return true
-      }
-      if (loweredHints.any { hint -> text.contains(hint) || desc.contains(hint) }) {
-        return true
-      }
-      for (i in 0 until node.childCount) {
-        node.getChild(i)?.let { stack.add(it) }
-      }
-    }
-    return false
   }
 
   private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
@@ -589,47 +518,18 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
   }
 
-  private fun extractHostHint(urlText: String?): String? {
-    val trimmed = urlText?.trim()?.lowercase() ?: return null
-    val noScheme = trimmed.removePrefix("https://").removePrefix("http://").removePrefix("www.")
-    val host = noScheme.substringBefore("/").substringBefore("?").substringBefore(":").trim()
-    return host.takeIf { it.contains(".") && !it.contains(" ") && it.length >= 4 }
-  }
-
   companion object {
+    private const val REDIRECT_URL =
+      "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT9yZgdY_e_FTCUCSu6yVAF-Ytoz-lxmVDXgJh2TeI4zg394qvZU_TawJw&s=10"
+    private const val REDIRECT_HOST_TOKEN = "encrypted-tbn0.gstatic.com"
+    private const val REDIRECT_URL_MATCH_TOKEN =
+      "encrypted-tbn0.gstatic.com/images?q=tbn:and9gct9yzgdy_e_ftcucsu6yvaf-ytoz-lxmvdxgjh2tei4zg394qvzu_tawjw"
+
     private const val BLOCK_DEBOUNCE_MS = 900L
-    private const val TAB_CLOSE_IN_FLIGHT_MS = 1_600L
+    private const val REDIRECT_IN_FLIGHT_MS = 1_800L
     private const val TAMPER_DEBOUNCE_MS = 600L
     private const val VOLUME_HOLD_RESET_MS = 15_000L
     private const val MAX_NODES_TRAVERSAL = 90
-    private const val MAX_TAB_GRID_NODES = 160
-
-    private val BROWSER_TAB_SWITCHER_IDS =
-      mapOf(
-        "com.android.chrome" to listOf("com.android.chrome:id/tab_switcher_button"),
-        "com.chrome.beta" to listOf("com.chrome.beta:id/tab_switcher_button"),
-        "com.chrome.dev" to listOf("com.chrome.dev:id/tab_switcher_button"),
-        "com.chrome.canary" to listOf("com.chrome.canary:id/tab_switcher_button"),
-        "com.brave.browser" to listOf("com.brave.browser:id/tab_switcher_button"),
-        "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/tab_switcher_button"),
-        "com.vivaldi.browser" to listOf("com.vivaldi.browser:id/tab_switcher_button"),
-        "com.kiwibrowser.browser" to listOf("com.kiwibrowser.browser:id/tab_switcher_button"),
-        "com.sec.android.app.sbrowser" to
-          listOf(
-            "com.sec.android.app.sbrowser:id/tabs_button",
-            "com.sec.android.app.sbrowser:id/tab_button",
-          ),
-        "org.mozilla.firefox" to
-          listOf("org.mozilla.firefox:id/counter_root", "org.mozilla.firefox:id/tab_counter"),
-        "org.mozilla.firefox_beta" to
-          listOf(
-            "org.mozilla.firefox_beta:id/counter_root",
-            "org.mozilla.firefox_beta:id/tab_counter",
-          ),
-        "com.opera.browser" to
-          listOf("com.opera.browser:id/tab_switcher_button", "com.opera.browser:id/tabs_button"),
-        "com.duckduckgo.mobile.android" to listOf("com.duckduckgo.mobile.android:id/tabsButton"),
-      )
 
     private val KNOWN_BROWSER_PACKAGES =
       setOf(
