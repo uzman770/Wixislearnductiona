@@ -5,8 +5,8 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -108,7 +108,8 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     if (patterns.isEmpty() && !effectiveAdultBlocking) return
     if (!isBrowserOrWebContainer(pkg)) return
 
-    val detectedUrl = findActiveUrlText(root, pkg)
+    val urlNode = findActiveUrlNode(root, pkg, allowFocused = true)
+    val detectedUrl = urlNode?.text?.toString()
     if (isRedirectTargetUrl(detectedUrl)) {
       redirectInFlightUntil = 0L
       return
@@ -119,10 +120,11 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       return
     }
 
-    triggerInTabRedirect(now = now, pkg = pkg) {
-      val postRoot = rootInActiveWindow ?: return@triggerInTabRedirect false
-      val postUrl = findActiveUrlText(postRoot, pkg)
-      if (isRedirectTargetUrl(postUrl)) return@triggerInTabRedirect false
+    val wasUrlBarFocused = urlNode?.isFocused == true
+    triggerRedirectToUrl(now = now, pkg = pkg, dismissFocusedBar = wasUrlBarFocused) {
+      val postRoot = rootInActiveWindow ?: return@triggerRedirectToUrl false
+      val postUrl = findActiveUrlText(postRoot, pkg, allowFocused = true)
+      if (isRedirectTargetUrl(postUrl)) return@triggerRedirectToUrl false
 
       val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
       val postCustom = isBlockerEnabled || postStrict
@@ -241,109 +243,79 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun triggerInTabRedirect(
+  private fun triggerRedirectToUrl(
     now: Long,
     pkg: String,
+    dismissFocusedBar: Boolean,
     stillBlockedCheck: () -> Boolean,
   ) {
     if (now - lastBrowserBlockTimestamp < BLOCK_DEBOUNCE_MS) return
     lastBrowserBlockTimestamp = now
+    redirectInFlightUntil = now + REDIRECT_IN_FLIGHT_MS
 
-    val root = rootInActiveWindow
-    val urlNode = if (root != null) findActiveUrlNode(root, pkg) else null
-    if (urlNode != null && performClickOnNode(urlNode)) {
-      redirectInFlightUntil = now + REDIRECT_IN_FLIGHT_MS
+    if (dismissFocusedBar) {
+      // Close the active omnibox/keyboard before launching the redirect URL
+      performGlobalAction(GLOBAL_ACTION_BACK)
       mainHandler.postDelayed(
         {
-          val focusedRoot = rootInActiveWindow
-          val inputNode =
-            focusedRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-              ?: if (focusedRoot != null) findActiveUrlNode(focusedRoot, pkg, allowFocused = true)
-              else null
-
-          val textSet =
-            if (inputNode != null && inputNode.isEditable) {
-              val args =
-                Bundle().apply {
-                  putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    REDIRECT_URL,
-                  )
-                }
-              inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            } else {
-              false
-            }
-
-          if (!textSet) {
-            redirectInFlightUntil = 0L
+          if (!openRedirectUrlInBrowser(pkg)) {
             performBackFallback(stillBlockedCheck)
-            return@postDelayed
+          } else {
+            scheduleRedirectVerification(stillBlockedCheck)
           }
-
-          // Give the omnibox a moment to register the pasted URL before submitting
-          mainHandler.postDelayed(
-            {
-              val submitRoot = rootInActiveWindow
-              val submitNode =
-                submitRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                  ?: if (submitRoot != null) findActiveUrlNode(submitRoot, pkg, allowFocused = true)
-                  else inputNode
-
-              val imeEntered =
-                if (submitNode != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                  submitNode.performAction(
-                    AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
-                  )
-                } else {
-                  false
-                }
-
-              if (!imeEntered && submitRoot != null) {
-                val suggestion = findOmniboxRedirectSuggestion(submitRoot)
-                if (suggestion != null) {
-                  performClickOnNode(suggestion)
-                }
-              }
-
-              // Secondary check in case IME_ENTER returned true without submitting the omnibox
-              mainHandler.postDelayed(
-                {
-                  val postSubmitRoot = rootInActiveWindow
-                  val stillFocusedInput = postSubmitRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                  if (
-                    postSubmitRoot != null &&
-                      stillFocusedInput != null &&
-                      isRedirectTargetUrl(stillFocusedInput.text?.toString())
-                  ) {
-                    val suggestion = findOmniboxRedirectSuggestion(postSubmitRoot)
-                    if (suggestion != null) {
-                      performClickOnNode(suggestion)
-                    }
-                  }
-                },
-                260L,
-              )
-
-              mainHandler.postDelayed(
-                {
-                  redirectInFlightUntil = 0L
-                  if (stillBlockedCheck()) {
-                    performBackFallback(stillBlockedCheck)
-                  }
-                },
-                900L,
-              )
-            },
-            90L,
-          )
         },
-        190L,
+        120L,
       )
       return
     }
 
-    performBackFallback(stillBlockedCheck)
+    if (!openRedirectUrlInBrowser(pkg)) {
+      performBackFallback(stillBlockedCheck)
+      return
+    }
+    scheduleRedirectVerification(stillBlockedCheck)
+  }
+
+  private fun scheduleRedirectVerification(stillBlockedCheck: () -> Boolean) {
+    mainHandler.postDelayed(
+      {
+        redirectInFlightUntil = 0L
+        if (stillBlockedCheck()) {
+          performBackFallback(stillBlockedCheck)
+        }
+      },
+      1_200L,
+    )
+  }
+
+  private fun openRedirectUrlInBrowser(pkg: String): Boolean {
+    val targetUri = Uri.parse(REDIRECT_URL)
+    if (KNOWN_BROWSER_PACKAGES.contains(pkg) || isBrowserOrWebContainer(pkg)) {
+      try {
+        val targetedIntent =
+          Intent(Intent.ACTION_VIEW, targetUri).apply {
+            setPackage(pkg)
+            putExtra("com.android.browser.application_id", packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        startActivity(targetedIntent)
+        return true
+      } catch (_: Exception) {
+        // Fall through to generic browser VIEW intent
+      }
+    }
+
+    return try {
+      val genericIntent =
+        Intent(Intent.ACTION_VIEW, targetUri).apply {
+          putExtra("com.android.browser.application_id", packageName)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      startActivity(genericIntent)
+      true
+    } catch (_: Exception) {
+      false
+    }
   }
 
   private fun performBackFallback(stillBlockedCheck: () -> Boolean) {
@@ -436,8 +408,12 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     return lower.contains("browser") || lower.contains("chrome") || lower.contains("firefox")
   }
 
-  private fun findActiveUrlText(root: AccessibilityNodeInfo, pkg: String): String? {
-    return findActiveUrlNode(root, pkg)?.text?.toString()
+  private fun findActiveUrlText(
+    root: AccessibilityNodeInfo,
+    pkg: String,
+    allowFocused: Boolean = false,
+  ): String? {
+    return findActiveUrlNode(root, pkg, allowFocused)?.text?.toString()
   }
 
   private fun findActiveUrlNode(
@@ -484,44 +460,9 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     return null
   }
 
-  private fun findOmniboxRedirectSuggestion(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-    val stack = ArrayDeque<AccessibilityNodeInfo>()
-    stack.add(root)
-    var visited = 0
-    while (stack.isNotEmpty() && visited < MAX_NODES_TRAVERSAL) {
-      val node = stack.removeFirst()
-      visited++
-      if (!node.isEditable && !node.isFocused && node.isVisibleToUser) {
-        val text = node.text?.toString()?.lowercase() ?: ""
-        val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-        if (text.contains(REDIRECT_HOST_TOKEN) || desc.contains(REDIRECT_HOST_TOKEN)) {
-          return node
-        }
-      }
-      for (i in 0 until node.childCount) {
-        node.getChild(i)?.let { stack.add(it) }
-      }
-    }
-    return null
-  }
-
-  private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
-    var current: AccessibilityNodeInfo? = node
-    var depth = 0
-    while (current != null && depth < 4) {
-      if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-        return true
-      }
-      current = current.parent
-      depth++
-    }
-    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-  }
-
   companion object {
     private const val REDIRECT_URL =
       "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT9yZgdY_e_FTCUCSu6yVAF-Ytoz-lxmVDXgJh2TeI4zg394qvZU_TawJw&s=10"
-    private const val REDIRECT_HOST_TOKEN = "encrypted-tbn0.gstatic.com"
     private const val REDIRECT_URL_MATCH_TOKEN =
       "encrypted-tbn0.gstatic.com/images?q=tbn:and9gct9yzgdy_e_ftcucsu6yvaf-ytoz-lxmvdxgjh2tei4zg394qvzu_tawjw"
 
