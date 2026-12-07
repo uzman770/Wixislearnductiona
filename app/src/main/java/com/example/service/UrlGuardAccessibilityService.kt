@@ -2,11 +2,14 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -102,7 +105,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
 
-    // 2. Browser URL & Clean Focus Filter: redirect blocked tab in-place to REDIRECT_URL
+    // 2. Browser URL & Clean Focus Filter: redirect inside the exact same tab
     if (now < redirectInFlightUntil) return
     val patterns = if (effectiveCustomBlocking) enabledPatterns else emptyList()
     if (patterns.isEmpty() && !effectiveAdultBlocking) return
@@ -120,11 +123,10 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       return
     }
 
-    val wasUrlBarFocused = urlNode?.isFocused == true
-    triggerRedirectToUrl(now = now, pkg = pkg, dismissFocusedBar = wasUrlBarFocused) {
-      val postRoot = rootInActiveWindow ?: return@triggerRedirectToUrl false
+    triggerSameTabRedirect(now = now, pkg = pkg, initialUrlNode = urlNode) {
+      val postRoot = rootInActiveWindow ?: return@triggerSameTabRedirect false
       val postUrl = findActiveUrlText(postRoot, pkg, allowFocused = true)
-      if (isRedirectTargetUrl(postUrl)) return@triggerRedirectToUrl false
+      if (isRedirectTargetUrl(postUrl)) return@triggerSameTabRedirect false
 
       val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
       val postCustom = isBlockerEnabled || postStrict
@@ -243,79 +245,231 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun triggerRedirectToUrl(
+  private fun triggerSameTabRedirect(
     now: Long,
     pkg: String,
-    dismissFocusedBar: Boolean,
+    initialUrlNode: AccessibilityNodeInfo?,
     stillBlockedCheck: () -> Boolean,
   ) {
     if (now - lastBrowserBlockTimestamp < BLOCK_DEBOUNCE_MS) return
     lastBrowserBlockTimestamp = now
-    redirectInFlightUntil = now + REDIRECT_IN_FLIGHT_MS
 
-    if (dismissFocusedBar) {
-      // Close the active omnibox/keyboard before launching the redirect URL
-      performGlobalAction(GLOBAL_ACTION_BACK)
-      mainHandler.postDelayed(
-        {
-          if (!openRedirectUrlInBrowser(pkg)) {
-            performBackFallback(stillBlockedCheck)
-          } else {
-            scheduleRedirectVerification(stillBlockedCheck)
-          }
-        },
-        120L,
-      )
-      return
-    }
-
-    if (!openRedirectUrlInBrowser(pkg)) {
+    val urlNode = initialUrlNode ?: rootInActiveWindow?.let { findActiveUrlNode(it, pkg, true) }
+    if (urlNode == null) {
       performBackFallback(stillBlockedCheck)
       return
     }
-    scheduleRedirectVerification(stillBlockedCheck)
-  }
 
-  private fun scheduleRedirectVerification(stillBlockedCheck: () -> Boolean) {
+    redirectInFlightUntil = now + REDIRECT_IN_FLIGHT_MS
+
+    // If the user is already editing the address bar, replace and submit directly
+    if (urlNode.isFocused && urlNode.isEditable) {
+      replaceTextAndSubmit(urlNode, pkg, stillBlockedCheck)
+      return
+    }
+
+    // Otherwise tap the address bar to enter edit mode, then paste + submit
+    if (!performClickOnNode(urlNode)) {
+      redirectInFlightUntil = 0L
+      performBackFallback(stillBlockedCheck)
+      return
+    }
+
     mainHandler.postDelayed(
       {
-        redirectInFlightUntil = 0L
-        if (stillBlockedCheck()) {
-          performBackFallback(stillBlockedCheck)
+        val focusedInput = findEditableUrlInput(pkg)
+        if (focusedInput != null) {
+          replaceTextAndSubmit(focusedInput, pkg, stillBlockedCheck)
+        } else {
+          // One short retry in case the omnibox animation was still completing
+          mainHandler.postDelayed(
+            {
+              val retryInput = findEditableUrlInput(pkg)
+              if (retryInput != null) {
+                replaceTextAndSubmit(retryInput, pkg, stillBlockedCheck)
+              } else {
+                redirectInFlightUntil = 0L
+                performBackFallback(stillBlockedCheck)
+              }
+            },
+            160L,
+          )
         }
       },
-      1_200L,
+      210L,
     )
   }
 
-  private fun openRedirectUrlInBrowser(pkg: String): Boolean {
-    val targetUri = Uri.parse(REDIRECT_URL)
-    if (KNOWN_BROWSER_PACKAGES.contains(pkg) || isBrowserOrWebContainer(pkg)) {
-      try {
-        val targetedIntent =
-          Intent(Intent.ACTION_VIEW, targetUri).apply {
-            setPackage(pkg)
-            putExtra("com.android.browser.application_id", packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  private fun findEditableUrlInput(pkg: String): AccessibilityNodeInfo? {
+    val root = rootInActiveWindow ?: return null
+    val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    if (focused != null && focused.isEditable) return focused
+    val candidate = findActiveUrlNode(root, pkg, allowFocused = true)
+    return candidate?.takeIf { it.isEditable }
+  }
+
+  private fun replaceTextAndSubmit(
+    inputNode: AccessibilityNodeInfo,
+    pkg: String,
+    stillBlockedCheck: () -> Boolean,
+  ) {
+    val args =
+      Bundle().apply {
+        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, REDIRECT_URL)
+      }
+    if (!inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+      redirectInFlightUntil = 0L
+      performBackFallback(stillBlockedCheck)
+      return
+    }
+
+    // Wait briefly for the omnibox to populate the navigation suggestion for REDIRECT_URL
+    mainHandler.postDelayed(
+      {
+        val submitRoot = rootInActiveWindow
+        val submitNode =
+          submitRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: findEditableUrlInput(pkg)
+            ?: inputNode
+
+        val clickedSuggestion =
+          if (submitRoot != null) {
+            clickOrTapOmniboxSuggestion(submitRoot, pkg)
+          } else {
+            false
           }
-        startActivity(targetedIntent)
-        return true
-      } catch (_: Exception) {
-        // Fall through to generic browser VIEW intent
+
+        if (!clickedSuggestion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          submitNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+
+        // Retry once if the omnibox is still open showing our redirect URL
+        mainHandler.postDelayed(
+          {
+            val postRoot = rootInActiveWindow
+            val stillFocused = postRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (
+              postRoot != null &&
+                stillFocused != null &&
+                isRedirectTargetUrl(stillFocused.text?.toString())
+            ) {
+              val retried = clickOrTapOmniboxSuggestion(postRoot, pkg)
+              if (!retried && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                stillFocused.performAction(
+                  AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                )
+              }
+            }
+          },
+          260L,
+        )
+
+        mainHandler.postDelayed(
+          {
+            redirectInFlightUntil = 0L
+            if (stillBlockedCheck()) {
+              performBackFallback(stillBlockedCheck)
+            }
+          },
+          1_000L,
+        )
+      },
+      170L,
+    )
+  }
+
+  private fun clickOrTapOmniboxSuggestion(root: AccessibilityNodeInfo, pkg: String): Boolean {
+    val suggestion = findOmniboxSuggestionNode(root, pkg) ?: return false
+    if (performClickOnNode(suggestion)) return true
+    return dispatchTapOnNode(suggestion)
+  }
+
+  private fun findOmniboxSuggestionNode(
+    root: AccessibilityNodeInfo,
+    pkg: String,
+  ): AccessibilityNodeInfo? {
+    // 1. Direct lookup inside browser suggestion container IDs (bypasses full-tree node cap)
+    val containerIds = BROWSER_SUGGESTION_CONTAINER_IDS[pkg]
+    if (containerIds != null) {
+      for (containerId in containerIds) {
+        val containers = root.findAccessibilityNodeInfosByViewId(containerId)
+        for (container in containers) {
+          findMatchingSuggestionInSubtree(container)?.let { return it }
+          findFirstClickableSuggestionRow(container)?.let { return it }
+        }
       }
     }
 
-    return try {
-      val genericIntent =
-        Intent(Intent.ACTION_VIEW, targetUri).apply {
-          putExtra("com.android.browser.application_id", packageName)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // 2. Fallback scan across active window for matching suggestion text
+    return findMatchingSuggestionInSubtree(root, maxNodes = MAX_SUGGESTION_NODES)
+  }
+
+  private fun findMatchingSuggestionInSubtree(
+    subtreeRoot: AccessibilityNodeInfo,
+    maxNodes: Int = 60,
+  ): AccessibilityNodeInfo? {
+    val stack = ArrayDeque<AccessibilityNodeInfo>()
+    stack.add(subtreeRoot)
+    var visited = 0
+    while (stack.isNotEmpty() && visited < maxNodes) {
+      val node = stack.removeFirst()
+      visited++
+      if (!node.isEditable && !node.isFocused && node.isVisibleToUser) {
+        val text = node.text?.toString()?.lowercase() ?: ""
+        val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+        if (text.contains(REDIRECT_HOST_TOKEN) || desc.contains(REDIRECT_HOST_TOKEN)) {
+          return node
         }
-      startActivity(genericIntent)
-      true
-    } catch (_: Exception) {
-      false
+      }
+      for (i in 0 until node.childCount) {
+        node.getChild(i)?.let { stack.add(it) }
+      }
     }
+    return null
+  }
+
+  private fun findFirstClickableSuggestionRow(container: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    val stack = ArrayDeque<AccessibilityNodeInfo>()
+    stack.add(container)
+    var visited = 0
+    while (stack.isNotEmpty() && visited < 40) {
+      val node = stack.removeFirst()
+      visited++
+      if (node != container && node.isVisibleToUser && !node.isEditable && node.isClickable) {
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() > 200 && rect.height() > 40) {
+          return node
+        }
+      }
+      for (i in 0 until node.childCount) {
+        node.getChild(i)?.let { stack.add(it) }
+      }
+    }
+    return null
+  }
+
+  private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
+    var current: AccessibilityNodeInfo? = node
+    var depth = 0
+    while (current != null && depth < 4) {
+      if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        return true
+      }
+      current = current.parent
+      depth++
+    }
+    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+  }
+
+  private fun dispatchTapOnNode(node: AccessibilityNodeInfo): Boolean {
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+    if (rect.isEmpty || rect.centerX() <= 0 || rect.centerY() <= 0) return false
+    val path = Path().apply { moveTo(rect.centerX().toFloat(), rect.centerY().toFloat()) }
+    val stroke = GestureDescription.StrokeDescription(path, 0L, 45L)
+    val gesture = GestureDescription.Builder().addStroke(stroke).build()
+    return dispatchGesture(gesture, null, null)
   }
 
   private fun performBackFallback(stillBlockedCheck: () -> Boolean) {
@@ -463,14 +617,16 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   companion object {
     private const val REDIRECT_URL =
       "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT9yZgdY_e_FTCUCSu6yVAF-Ytoz-lxmVDXgJh2TeI4zg394qvZU_TawJw&s=10"
+    private const val REDIRECT_HOST_TOKEN = "encrypted-tbn0.gstatic.com"
     private const val REDIRECT_URL_MATCH_TOKEN =
       "encrypted-tbn0.gstatic.com/images?q=tbn:and9gct9yzgdy_e_ftcucsu6yvaf-ytoz-lxmvdxgjh2tei4zg394qvzu_tawjw"
 
     private const val BLOCK_DEBOUNCE_MS = 900L
-    private const val REDIRECT_IN_FLIGHT_MS = 1_800L
+    private const val REDIRECT_IN_FLIGHT_MS = 2_000L
     private const val TAMPER_DEBOUNCE_MS = 600L
     private const val VOLUME_HOLD_RESET_MS = 15_000L
     private const val MAX_NODES_TRAVERSAL = 90
+    private const val MAX_SUGGESTION_NODES = 240
 
     private val KNOWN_BROWSER_PACKAGES =
       setOf(
@@ -509,6 +665,61 @@ class UrlGuardAccessibilityService : AccessibilityService() {
         "org.mozilla.focus" to listOf("org.mozilla.focus:id/mozac_browser_toolbar_url_view"),
         "com.duckduckgo.mobile.android" to
           listOf("com.duckduckgo.mobile.android:id/omnibarTextInput"),
+      )
+
+    private val BROWSER_SUGGESTION_CONTAINER_IDS =
+      mapOf(
+        "com.android.chrome" to
+          listOf(
+            "com.android.chrome:id/omnibox_results_container",
+            "com.android.chrome:id/omnibox_suggestions_dropdown",
+          ),
+        "com.chrome.beta" to
+          listOf(
+            "com.chrome.beta:id/omnibox_results_container",
+            "com.chrome.beta:id/omnibox_suggestions_dropdown",
+          ),
+        "com.chrome.dev" to
+          listOf(
+            "com.chrome.dev:id/omnibox_results_container",
+            "com.chrome.dev:id/omnibox_suggestions_dropdown",
+          ),
+        "com.chrome.canary" to
+          listOf(
+            "com.chrome.canary:id/omnibox_results_container",
+            "com.chrome.canary:id/omnibox_suggestions_dropdown",
+          ),
+        "com.brave.browser" to
+          listOf(
+            "com.brave.browser:id/omnibox_results_container",
+            "com.brave.browser:id/omnibox_suggestions_dropdown",
+          ),
+        "com.microsoft.emmx" to
+          listOf(
+            "com.microsoft.emmx:id/omnibox_results_container",
+            "com.microsoft.emmx:id/omnibox_suggestions_dropdown",
+          ),
+        "com.vivaldi.browser" to
+          listOf(
+            "com.vivaldi.browser:id/omnibox_results_container",
+            "com.vivaldi.browser:id/omnibox_suggestions_dropdown",
+          ),
+        "com.kiwibrowser.browser" to
+          listOf(
+            "com.kiwibrowser.browser:id/omnibox_results_container",
+            "com.kiwibrowser.browser:id/omnibox_suggestions_dropdown",
+          ),
+        "com.sec.android.app.sbrowser" to
+          listOf(
+            "com.sec.android.app.sbrowser:id/location_bar_suggestion_list",
+            "com.sec.android.app.sbrowser:id/suggestion_list",
+          ),
+        "org.mozilla.firefox" to
+          listOf("org.mozilla.firefox:id/mozac_browser_awesomebar_list"),
+        "org.mozilla.firefox_beta" to
+          listOf("org.mozilla.firefox_beta:id/mozac_browser_awesomebar_list"),
+        "com.duckduckgo.mobile.android" to
+          listOf("com.duckduckgo.mobile.android:id/autoCompleteSuggestionsList"),
       )
 
     fun isServiceEnabled(context: Context): Boolean {
