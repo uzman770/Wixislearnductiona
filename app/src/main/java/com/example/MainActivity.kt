@@ -40,8 +40,6 @@ class MainActivity : ComponentActivity() {
         val isBlockerEnabled by viewModel.isBlockerEnabled.collectAsStateWithLifecycle()
         val isAdultBlockEnabled by viewModel.isAdultBlockEnabled.collectAsStateWithLifecycle()
         val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
-        val isVolumeShortcutEnabled by
-          viewModel.isVolumeShortcutEnabled.collectAsStateWithLifecycle()
         val strictState by viewModel.strictUiState.collectAsStateWithLifecycle()
         val blockedRules by viewModel.blockedRules.collectAsStateWithLifecycle()
         val ruleInput by viewModel.ruleInput.collectAsStateWithLifecycle()
@@ -57,8 +55,6 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshClock()
                 viewModel.refreshAccessibilityStatus(
                   isEnabled = UrlGuardAccessibilityService.isServiceEnabled(context),
-                  isVolumeShortcutEnabled =
-                    UrlGuardAccessibilityService.isVolumeShortcutEnabled(context),
                 )
               }
               Lifecycle.Event.ON_STOP -> {
@@ -85,7 +81,6 @@ class MainActivity : ComponentActivity() {
               isBlockerEnabled = isBlockerEnabled,
               isAdultBlockEnabled = isAdultBlockEnabled,
               isAccessibilityEnabled = isAccessibilityEnabled,
-              isVolumeShortcutEnabled = isVolumeShortcutEnabled,
               strictState = strictState,
               blockedRules = blockedRules,
               ruleInput = ruleInput,

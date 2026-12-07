@@ -1,7 +1,5 @@
 <resources>
     <string name="app_name">Quick Meaning</string>
-    <string name="api_key_toggle">API Key</string>
-    <string name="api_key_prompt">Paste your Groq API Key (gsk_…):</string>
     <string name="api_key_placeholder">gsk_…</string>
     <string name="save_key_button">Save</string>
     <string name="search_placeholder">Type an English word…</string>
@@ -21,12 +19,10 @@
     <string name="adult_block_on">Auto-blocks impulsive sites, off-track searches &amp; unaligned pages</string>
     <string name="adult_block_off">Off — only your custom URL list is guarded</string>
     <string name="accessibility_card_title">Browser Guard Permission</string>
-    <string name="accessibility_granted">Enabled and ready to guard chosen URLs</string>
     <string name="accessibility_needed">Required so Quick Meaning can automatically redirect blocked pages in your browser</string>
-    <string name="accessibility_shortcut_warning">Volume-key shortcut is ON: Holding Volume Up + Down for 3 seconds can turn off Link Guard at the OS level. Open Settings and turn OFF “Quick Meaning Link Guard shortcut”.</string>
-    <string name="accessibility_shortcut_tip">Tip: Keep “Quick Meaning Link Guard shortcut” (Hold volume keys) OFF in Accessibility Settings so hardware keys cannot disable protection.</string>
     <string name="accessibility_update_note">Note: When updating the app manually outside Strict Mode, Android resets Accessibility for safety—re-enable it here after updating.</string>
     <string name="open_accessibility_settings">Open Settings</string>
+    <string name="custom_urls_section_title">Custom URL Rules</string>
     <string name="add_url_title">Add URL or Website to Block</string>
     <string name="add_url_placeholder">e.g. instagram.com or youtube.com/shorts</string>
     <string name="add_url_button">Block URL</string>

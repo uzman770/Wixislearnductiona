@@ -1,7 +1,9 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,14 +21,14 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
@@ -37,9 +39,11 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,13 +76,18 @@ import com.example.domain.BlockedRule
 private val PRESET_BLOCKED_URLS =
   listOf("youtube.com/shorts", "instagram.com", "tiktok.com", "reddit.com")
 
+private enum class VaultUtilityDrawer {
+  NONE,
+  API_KEY,
+  SECRET_CODE,
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HiddenBlockerScreen(
   isBlockerEnabled: Boolean,
   isAdultBlockEnabled: Boolean,
   isAccessibilityEnabled: Boolean,
-  isVolumeShortcutEnabled: Boolean,
   strictState: StrictUiState,
   blockedRules: List<BlockedRule>,
   ruleInput: String,
@@ -110,6 +119,9 @@ fun HiddenBlockerScreen(
   BackHandler(onBack = onLockVault)
   val keyboardController = LocalSoftwareKeyboardController.current
   var showApiKey by remember { mutableStateOf(false) }
+  var showCustomUrls by remember { mutableStateOf(false) }
+  var activeDrawer by remember { mutableStateOf(VaultUtilityDrawer.NONE) }
+
   val isStrictLocked = strictState.isActiveNow
   val effectiveBlockerChecked = isBlockerEnabled || isStrictLocked
   val effectiveAdultChecked = isAdultBlockEnabled || isStrictLocked
@@ -162,74 +174,16 @@ fun HiddenBlockerScreen(
           }
         }
 
-        // Priority Accessibility prompt at the very top when turned off (e.g., after an APK update)
+        // Only show Accessibility prompt when permission is missing
         if (!isAccessibilityEnabled) {
           item {
             BrowserGuardPermissionCard(
-              isAccessibilityEnabled = false,
-              isVolumeShortcutEnabled = isVolumeShortcutEnabled,
-              isStrictLocked = isStrictLocked,
               onOpenAccessibilitySettings = onOpenAccessibilitySettings,
             )
           }
         }
 
-        // Master URL Guard Toggle (locked ON during active Strict Mode)
-        item {
-          Card(
-            shape = MaterialTheme.shapes.large,
-            colors =
-              CardDefaults.cardColors(
-                containerColor =
-                  if (effectiveBlockerChecked)
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                  else MaterialTheme.colorScheme.surface
-              ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(18.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-              Icon(
-                imageVector = if (isStrictLocked) Icons.Rounded.Lock else Icons.Rounded.Shield,
-                contentDescription = null,
-                tint =
-                  if (effectiveBlockerChecked) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(28.dp),
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = stringResource(R.string.guard_toggle_title),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text =
-                    when {
-                      isStrictLocked ->
-                        "Locked ON until ${formatDateTime(strictState.activeEndMillis)}"
-                      isBlockerEnabled -> stringResource(R.string.guard_toggle_on)
-                      else -> stringResource(R.string.guard_toggle_off)
-                    },
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = effectiveBlockerChecked,
-                enabled = !isStrictLocked,
-                onCheckedChange = onToggleBlocker,
-                modifier = Modifier.testTag("guard_master_switch"),
-              )
-            }
-          }
-        }
-
-        // Built-in Block Adult Content Master Toggle (locked ON during active Strict Mode)
+        // Clean Focus Filter Toggle (primary guard card)
         item {
           Card(
             shape = MaterialTheme.shapes.large,
@@ -296,19 +250,7 @@ fun HiddenBlockerScreen(
           )
         }
 
-        // Accessibility Browser Guard Permission Card (shown here when already enabled)
-        if (isAccessibilityEnabled) {
-          item {
-            BrowserGuardPermissionCard(
-              isAccessibilityEnabled = true,
-              isVolumeShortcutEnabled = isVolumeShortcutEnabled,
-              isStrictLocked = isStrictLocked,
-              onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            )
-          }
-        }
-
-        // Add URL Rule Card
+        // Collapsible Custom URL Rules Section (Optional, collapsed by default)
         item {
           Card(
             shape = MaterialTheme.shapes.large,
@@ -316,301 +258,414 @@ fun HiddenBlockerScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(18.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Text(
-                text = stringResource(R.string.add_url_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-
-              OutlinedTextField(
-                value = ruleInput,
-                onValueChange = onRuleInputChange,
-                placeholder = {
-                  Text(
-                    text = stringResource(R.string.add_url_placeholder),
-                    style = MaterialTheme.typography.bodyMedium,
-                  )
-                },
-                leadingIcon = {
-                  Icon(imageVector = Icons.Rounded.Language, contentDescription = null)
-                },
-                singleLine = true,
-                isError = ruleError != null,
-                supportingText = ruleError?.let { err -> { Text(err) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions =
-                  KeyboardActions(
-                    onDone = {
-                      keyboardController?.hide()
-                      onAddRule(null)
-                    }
-                  ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().testTag("blocked_url_input"),
-              )
-
-              Button(
-                onClick = {
-                  keyboardController?.hide()
-                  onAddRule(null)
-                },
+            Column(modifier = Modifier.fillMaxWidth()) {
+              Row(
                 modifier =
                   Modifier.fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .testTag("add_url_button"),
+                    .clickable { showCustomUrls = !showCustomUrls }
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .testTag("custom_urls_toggle_header"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
                 Icon(
-                  imageVector = Icons.Rounded.Add,
+                  imageVector = Icons.Rounded.Language,
                   contentDescription = null,
-                  modifier = Modifier.size(18.dp),
+                  tint = MaterialTheme.colorScheme.primary,
                 )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(text = stringResource(R.string.add_url_button))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = stringResource(R.string.custom_urls_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      if (blockedRules.isEmpty()) "Optional • Tap to add specific sites"
+                      else "${blockedRules.size} rules • ${if (effectiveBlockerChecked) "Active" else "Paused"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Icon(
+                  imageVector =
+                    if (showCustomUrls) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                  contentDescription =
+                    if (showCustomUrls) "Collapse custom URLs" else "Expand custom URLs",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
 
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                PRESET_BLOCKED_URLS.forEach { preset ->
-                  SuggestionChip(
-                    onClick = { onAddRule(preset) },
-                    label = { Text("+ $preset", style = MaterialTheme.typography.bodySmall) },
+              AnimatedVisibility(visible = showCustomUrls) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                  // Custom URL Blocker Switch
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    Icon(
+                      imageVector = if (isStrictLocked) Icons.Rounded.Lock else Icons.Rounded.Shield,
+                      contentDescription = null,
+                      tint =
+                        if (effectiveBlockerChecked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = stringResource(R.string.guard_toggle_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                      )
+                      Text(
+                        text =
+                          when {
+                            isStrictLocked ->
+                              "Locked ON until ${formatDateTime(strictState.activeEndMillis)}"
+                            isBlockerEnabled -> stringResource(R.string.guard_toggle_on)
+                            else -> stringResource(R.string.guard_toggle_off)
+                          },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                    Switch(
+                      checked = effectiveBlockerChecked,
+                      enabled = !isStrictLocked,
+                      onCheckedChange = onToggleBlocker,
+                      modifier = Modifier.testTag("guard_master_switch"),
+                    )
+                  }
+
+                  Text(
+                    text = stringResource(R.string.add_url_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                   )
+
+                  OutlinedTextField(
+                    value = ruleInput,
+                    onValueChange = onRuleInputChange,
+                    placeholder = {
+                      Text(
+                        text = stringResource(R.string.add_url_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                      )
+                    },
+                    singleLine = true,
+                    isError = ruleError != null,
+                    supportingText = ruleError?.let { err -> { Text(err) } },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions =
+                      KeyboardActions(
+                        onDone = {
+                          keyboardController?.hide()
+                          onAddRule(null)
+                        }
+                      ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("blocked_url_input"),
+                  )
+
+                  Button(
+                    onClick = {
+                      keyboardController?.hide()
+                      onAddRule(null)
+                    },
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_url_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Add,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(text = stringResource(R.string.add_url_button))
+                  }
+
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    PRESET_BLOCKED_URLS.forEach { preset ->
+                      SuggestionChip(
+                        onClick = { onAddRule(preset) },
+                        label = { Text("+ $preset", style = MaterialTheme.typography.bodySmall) },
+                      )
+                    }
+                  }
+
+                  Text(
+                    text = "${stringResource(R.string.blocked_list_heading)} (${blockedRules.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+
+                  if (blockedRules.isEmpty()) {
+                    Surface(
+                      shape = MaterialTheme.shapes.medium,
+                      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                      modifier = Modifier.fillMaxWidth(),
+                    ) {
+                      Text(
+                        text = stringResource(R.string.blocked_list_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp),
+                      )
+                    }
+                  } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                      blockedRules.forEach { rule ->
+                        BlockedRuleRow(
+                          rule = rule,
+                          isStrictLocked = isStrictLocked,
+                          onToggle = { enabled -> onToggleRule(rule.id, enabled) },
+                          onDelete = { onDeleteRule(rule.id) },
+                        )
+                      }
+                    }
+                  }
                 }
               }
             }
           }
         }
 
-        // Blocked Rules List Header
+        // Compact Expandable Action Buttons & Drawers for API Key and Secret Code
         item {
-          Text(
-            text = "${stringResource(R.string.blocked_list_heading)} (${blockedRules.size})",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-          )
-        }
-
-        if (blockedRules.isEmpty()) {
-          item {
-            Surface(
-              shape = MaterialTheme.shapes.medium,
-              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = stringResource(R.string.blocked_list_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(18.dp),
-              )
-            }
-          }
-        } else {
-          items(items = blockedRules, key = { it.id }) { rule ->
-            BlockedRuleRow(
-              rule = rule,
-              isStrictLocked = isStrictLocked,
-              onToggle = { enabled -> onToggleRule(rule.id, enabled) },
-              onDelete = { onDeleteRule(rule.id) },
-            )
-          }
-        }
-
-        // Groq API Key Editor Card inside Hidden Space
-        item {
-          Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          Column(
             modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(18.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              val isApiOpen = activeDrawer == VaultUtilityDrawer.API_KEY
+              val isCodeOpen = activeDrawer == VaultUtilityDrawer.SECRET_CODE
+
+              OutlinedButton(
+                onClick = {
+                  activeDrawer =
+                    if (isApiOpen) VaultUtilityDrawer.NONE else VaultUtilityDrawer.API_KEY
+                },
+                colors =
+                  if (isApiOpen)
+                    ButtonDefaults.outlinedButtonColors(
+                      containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    )
+                  else ButtonDefaults.outlinedButtonColors(),
+                modifier =
+                  Modifier.weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("toggle_api_key_drawer"),
               ) {
                 Icon(
                   imageVector = Icons.Rounded.VpnKey,
                   contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
                 )
-                Text(
-                  text = stringResource(R.string.hidden_api_key_heading),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(text = "API Key", style = MaterialTheme.typography.labelMedium)
               }
 
-              Text(
-                text = stringResource(R.string.hidden_api_key_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-
-              Text(
-                text =
-                  if (currentApiKey.isNotBlank()) "Active key: ${maskApiKey(currentApiKey)}"
-                  else "Active key: Not configured",
-                style = MaterialTheme.typography.labelMedium,
-                color =
-                  if (currentApiKey.isNotBlank()) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("hidden_api_key_status"),
-              )
-
-              OutlinedTextField(
-                value = apiKeyInput,
-                onValueChange = onApiKeyInputChange,
-                placeholder = { Text(stringResource(R.string.api_key_placeholder)) },
-                singleLine = true,
-                visualTransformation =
-                  if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                  IconButton(
-                    onClick = { showApiKey = !showApiKey },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                  ) {
-                    Icon(
-                      imageVector =
-                        if (showApiKey) Icons.Rounded.VisibilityOff
-                        else Icons.Rounded.Visibility,
-                      contentDescription = if (showApiKey) "Hide API key" else "Show API key",
-                    )
-                  }
+              OutlinedButton(
+                onClick = {
+                  activeDrawer =
+                    if (isCodeOpen) VaultUtilityDrawer.NONE else VaultUtilityDrawer.SECRET_CODE
                 },
-                textStyle = MaterialTheme.typography.labelMedium,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions =
-                  KeyboardActions(
-                    onDone = {
-                      keyboardController?.hide()
-                      onSaveApiKey()
-                    }
-                  ),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().testTag("hidden_api_key_input"),
-              )
-
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Button(
-                  onClick = {
-                    keyboardController?.hide()
-                    onSaveApiKey()
-                  },
-                  modifier =
-                    Modifier.weight(1f)
-                      .minimumInteractiveComponentSize()
-                      .testTag("hidden_save_api_key_button"),
-                ) {
-                  Text(text = stringResource(R.string.save_key_button))
-                }
-
-                if (currentApiKey.isNotBlank()) {
-                  OutlinedButton(
-                    onClick = {
-                      keyboardController?.hide()
-                      onClearApiKey()
-                    },
-                    modifier =
-                      Modifier.minimumInteractiveComponentSize()
-                        .testTag("hidden_clear_api_key_button"),
-                  ) {
-                    Text(text = stringResource(R.string.clear_key_button))
-                  }
-                }
-              }
-
-              if (apiKeyFeedback != null) {
-                Text(
-                  text = apiKeyFeedback,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.testTag("hidden_api_key_feedback"),
-                )
-              }
-            }
-          }
-        }
-
-        // Secret Code Editor Card
-        item {
-          Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(18.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                colors =
+                  if (isCodeOpen)
+                    ButtonDefaults.outlinedButtonColors(
+                      containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    )
+                  else ButtonDefaults.outlinedButtonColors(),
+                modifier =
+                  Modifier.weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("toggle_secret_code_drawer"),
               ) {
                 Icon(
                   imageVector = Icons.Rounded.Key,
                   contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
                 )
-                Text(
-                  text = stringResource(R.string.secret_code_heading),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(text = "Secret Code", style = MaterialTheme.typography.labelMedium)
               }
+            }
 
-              Text(
-                text = stringResource(R.string.secret_code_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-
-              Row(
+            AnimatedVisibility(visible = activeDrawer == VaultUtilityDrawer.API_KEY) {
+              Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
               ) {
-                OutlinedTextField(
-                  value = newSecretCode,
-                  onValueChange = onNewSecretCodeChange,
-                  placeholder = { Text(stringResource(R.string.new_code_placeholder)) },
-                  singleLine = true,
-                  textStyle = MaterialTheme.typography.labelMedium,
-                  shape = RoundedCornerShape(14.dp),
-                  modifier = Modifier.weight(1f).testTag("new_secret_code_input"),
-                )
-                FilledTonalButton(
-                  onClick = {
-                    keyboardController?.hide()
-                    onUpdateSecretCode()
-                  },
-                  modifier =
-                    Modifier.minimumInteractiveComponentSize()
-                      .testTag("update_secret_code_button"),
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(18.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  Text(text = stringResource(R.string.update_code_button))
+                  Text(
+                    text = stringResource(R.string.hidden_api_key_heading),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = stringResource(R.string.hidden_api_key_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(
+                    text =
+                      if (currentApiKey.isNotBlank()) "Active key: ${maskApiKey(currentApiKey)}"
+                      else "Active key: Not configured",
+                    style = MaterialTheme.typography.labelMedium,
+                    color =
+                      if (currentApiKey.isNotBlank()) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("hidden_api_key_status"),
+                  )
+                  OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = onApiKeyInputChange,
+                    placeholder = { Text(stringResource(R.string.api_key_placeholder)) },
+                    singleLine = true,
+                    visualTransformation =
+                      if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                      IconButton(
+                        onClick = { showApiKey = !showApiKey },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                      ) {
+                        Icon(
+                          imageVector =
+                            if (showApiKey) Icons.Rounded.VisibilityOff
+                            else Icons.Rounded.Visibility,
+                          contentDescription = if (showApiKey) "Hide API key" else "Show API key",
+                        )
+                      }
+                    },
+                    textStyle = MaterialTheme.typography.labelMedium,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions =
+                      KeyboardActions(
+                        onDone = {
+                          keyboardController?.hide()
+                          onSaveApiKey()
+                        }
+                      ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("hidden_api_key_input"),
+                  )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Button(
+                      onClick = {
+                        keyboardController?.hide()
+                        onSaveApiKey()
+                      },
+                      modifier =
+                        Modifier.weight(1f)
+                          .minimumInteractiveComponentSize()
+                          .testTag("hidden_save_api_key_button"),
+                    ) {
+                      Text(text = stringResource(R.string.save_key_button))
+                    }
+                    if (currentApiKey.isNotBlank()) {
+                      OutlinedButton(
+                        onClick = {
+                          keyboardController?.hide()
+                          onClearApiKey()
+                        },
+                        modifier =
+                          Modifier.minimumInteractiveComponentSize()
+                            .testTag("hidden_clear_api_key_button"),
+                      ) {
+                        Text(text = stringResource(R.string.clear_key_button))
+                      }
+                    }
+                  }
+                  if (apiKeyFeedback != null) {
+                    Text(
+                      text = apiKeyFeedback,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.testTag("hidden_api_key_feedback"),
+                    )
+                  }
                 }
               }
+            }
 
-              if (codeFeedback != null) {
-                Text(
-                  text = codeFeedback,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.primary,
-                )
+            AnimatedVisibility(visible = activeDrawer == VaultUtilityDrawer.SECRET_CODE) {
+              Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(18.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Text(
+                    text = stringResource(R.string.secret_code_heading),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = stringResource(R.string.secret_code_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    OutlinedTextField(
+                      value = newSecretCode,
+                      onValueChange = onNewSecretCodeChange,
+                      placeholder = { Text(stringResource(R.string.new_code_placeholder)) },
+                      singleLine = true,
+                      textStyle = MaterialTheme.typography.labelMedium,
+                      shape = RoundedCornerShape(14.dp),
+                      modifier = Modifier.weight(1f).testTag("new_secret_code_input"),
+                    )
+                    FilledTonalButton(
+                      onClick = {
+                        keyboardController?.hide()
+                        onUpdateSecretCode()
+                      },
+                      modifier =
+                        Modifier.minimumInteractiveComponentSize()
+                          .testTag("update_secret_code_button"),
+                    ) {
+                      Text(text = stringResource(R.string.update_code_button))
+                    }
+                  }
+                  if (codeFeedback != null) {
+                    Text(
+                      text = codeFeedback,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
               }
             }
           }
@@ -642,7 +697,8 @@ private fun BlockedRuleRow(
     modifier = Modifier.fillMaxWidth().testTag("blocked_rule_${rule.pattern}"),
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+      modifier =
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -690,7 +746,8 @@ private fun BlockedRuleRow(
       } else {
         IconButton(
           onClick = onDelete,
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("delete_rule_${rule.pattern}"),
+          modifier =
+            Modifier.minimumInteractiveComponentSize().testTag("delete_rule_${rule.pattern}"),
         ) {
           Icon(
             imageVector = Icons.Rounded.DeleteOutline,
@@ -705,25 +762,15 @@ private fun BlockedRuleRow(
 
 @Composable
 private fun BrowserGuardPermissionCard(
-  isAccessibilityEnabled: Boolean,
-  isVolumeShortcutEnabled: Boolean,
-  isStrictLocked: Boolean,
   onOpenAccessibilitySettings: () -> Unit,
 ) {
   Card(
     shape = MaterialTheme.shapes.large,
     colors =
       CardDefaults.cardColors(
-        containerColor =
-          if (isAccessibilityEnabled) MaterialTheme.colorScheme.surface
-          else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
       ),
-    border =
-      BorderStroke(
-        1.dp,
-        if (isAccessibilityEnabled) MaterialTheme.colorScheme.outlineVariant
-        else MaterialTheme.colorScheme.error.copy(alpha = 0.65f),
-      ),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
     modifier = Modifier.fillMaxWidth().testTag("accessibility_permission_card"),
   ) {
     Column(
@@ -735,13 +782,9 @@ private fun BrowserGuardPermissionCard(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Icon(
-          imageVector =
-            if (isAccessibilityEnabled) Icons.Rounded.CheckCircle
-            else Icons.Rounded.WarningAmber,
+          imageVector = Icons.Rounded.WarningAmber,
           contentDescription = null,
-          tint =
-            if (isAccessibilityEnabled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.error,
+          tint = MaterialTheme.colorScheme.error,
         )
         Text(
           text = stringResource(R.string.accessibility_card_title),
@@ -751,55 +794,30 @@ private fun BrowserGuardPermissionCard(
       }
 
       Text(
-        text =
-          if (isAccessibilityEnabled) stringResource(R.string.accessibility_granted)
-          else stringResource(R.string.accessibility_needed),
+        text = stringResource(R.string.accessibility_needed),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      if (!isAccessibilityEnabled) {
-        Text(
-          text =
-            "In Settings, open Installed apps / Downloaded services and enable “${stringResource(R.string.accessibility_service_label)}”.",
-          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-          text = stringResource(R.string.accessibility_update_note),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Button(
-          onClick = onOpenAccessibilitySettings,
-          modifier =
-            Modifier.minimumInteractiveComponentSize().testTag("open_accessibility_button"),
-        ) {
-          Text(text = stringResource(R.string.open_accessibility_settings))
-        }
-      } else if (isVolumeShortcutEnabled) {
-        Text(
-          text = stringResource(R.string.accessibility_shortcut_warning),
-          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.testTag("accessibility_shortcut_warning_text"),
-        )
-        if (!isStrictLocked) {
-          OutlinedButton(
-            onClick = onOpenAccessibilitySettings,
-            modifier =
-              Modifier.minimumInteractiveComponentSize()
-                .testTag("open_accessibility_shortcut_settings_button"),
-          ) {
-            Text(text = stringResource(R.string.open_accessibility_settings))
-          }
-        }
-      } else {
-        Text(
-          text = stringResource(R.string.accessibility_shortcut_tip),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      Text(
+        text =
+          "In Settings, open Installed apps / Downloaded services and enable “${stringResource(R.string.accessibility_service_label)}”.",
+        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      Text(
+        text = stringResource(R.string.accessibility_update_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      Button(
+        onClick = onOpenAccessibilitySettings,
+        modifier =
+          Modifier.minimumInteractiveComponentSize().testTag("open_accessibility_button"),
+      ) {
+        Text(text = stringResource(R.string.open_accessibility_settings))
       }
     }
   }

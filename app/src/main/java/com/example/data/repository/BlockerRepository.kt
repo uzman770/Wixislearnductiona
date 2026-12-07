@@ -47,7 +47,7 @@ class BlockerRepository(
     val strict = vaultPreferences.getStrictModeConfig()
     if (!enabled && strict.isActiveAt(now)) {
       return Result.failure(
-        IllegalStateException("Adult Content Shield cannot be turned off while Strict Mode is active.")
+        IllegalStateException("Clean Focus Filter cannot be turned off while Strict Mode is active.")
       )
     }
     vaultPreferences.setAdultBlockEnabled(enabled)

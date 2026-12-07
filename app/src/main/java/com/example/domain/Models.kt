@@ -1,18 +1,5 @@
 package com.example.domain
 
-data class DictionaryDefinition(
-  val word: String,
-  val displayWord: String,
-  val phonetic: String,
-  val partOfSpeech: String,
-  val shortMeaning: String,
-  val detailedDefinition: String,
-  val examples: List<String>,
-  val synonyms: List<String>,
-  val antonyms: List<String>,
-  val fromCache: Boolean = false,
-)
-
 data class BlockedRule(
   val id: Int,
   val pattern: String,

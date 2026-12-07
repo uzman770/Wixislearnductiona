@@ -49,6 +49,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   private var volumeUpDownAt: Long = 0L
   private var volumeDownDownAt: Long = 0L
   private val consumedComboKeyCodes = HashSet<Int>()
+  private var pendingVerificationRunnable: Runnable? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -114,6 +115,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     val urlNode = findActiveUrlNode(root, pkg, allowFocused = true)
     val detectedUrl = urlNode?.text?.toString()
     if (isRedirectTargetUrl(detectedUrl)) {
+      cancelPendingVerification()
       redirectInFlightUntil = 0L
       return
     }
@@ -125,7 +127,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
 
     triggerSameTabRedirect(now = now, pkg = pkg, initialUrlNode = urlNode) {
       val postRoot = rootInActiveWindow ?: return@triggerSameTabRedirect false
-      val postUrl = findActiveUrlText(postRoot, pkg, allowFocused = true)
+      val postUrl = findActiveUrlNode(postRoot, pkg, allowFocused = true)?.text?.toString()
       if (isRedirectTargetUrl(postUrl)) return@triggerSameTabRedirect false
 
       val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
@@ -364,18 +366,25 @@ class UrlGuardAccessibilityService : AccessibilityService() {
           260L,
         )
 
-        mainHandler.postDelayed(
-          {
+        cancelPendingVerification()
+        val verifyTask =
+          Runnable {
+            pendingVerificationRunnable = null
             redirectInFlightUntil = 0L
             if (stillBlockedCheck()) {
               performBackFallback(stillBlockedCheck)
             }
-          },
-          1_000L,
-        )
+          }
+        pendingVerificationRunnable = verifyTask
+        mainHandler.postDelayed(verifyTask, 1_000L)
       },
       170L,
     )
+  }
+
+  private fun cancelPendingVerification() {
+    pendingVerificationRunnable?.let { mainHandler.removeCallbacks(it) }
+    pendingVerificationRunnable = null
   }
 
   private fun clickOrTapOmniboxSuggestion(root: AccessibilityNodeInfo, pkg: String): Boolean {
@@ -562,14 +571,6 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     return lower.contains("browser") || lower.contains("chrome") || lower.contains("firefox")
   }
 
-  private fun findActiveUrlText(
-    root: AccessibilityNodeInfo,
-    pkg: String,
-    allowFocused: Boolean = false,
-  ): String? {
-    return findActiveUrlNode(root, pkg, allowFocused)?.text?.toString()
-  }
-
   private fun findActiveUrlNode(
     root: AccessibilityNodeInfo,
     pkg: String,
@@ -735,28 +736,6 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       while (splitter.hasNext()) {
         val componentName = ComponentName.unflattenFromString(splitter.next())
         if (componentName == expectedComponent) return true
-      }
-      return false
-    }
-
-    fun isVolumeShortcutEnabled(context: Context): Boolean {
-      val expectedComponent = ComponentName(context, UrlGuardAccessibilityService::class.java)
-      val targets =
-        try {
-          Settings.Secure.getString(
-            context.contentResolver,
-            "accessibility_shortcut_target_service",
-          )
-        } catch (_: Throwable) {
-          null
-        } ?: return false
-
-      val splitter = TextUtils.SimpleStringSplitter(':')
-      splitter.setString(targets)
-      while (splitter.hasNext()) {
-        val entry = splitter.next()
-        val parsed = ComponentName.unflattenFromString(entry)
-        if (parsed == expectedComponent) return true
       }
       return false
     }

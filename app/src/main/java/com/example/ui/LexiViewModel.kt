@@ -71,9 +71,6 @@ class LexiViewModel(
   private val _isAccessibilityEnabled = MutableStateFlow(false)
   val isAccessibilityEnabled: StateFlow<Boolean> = _isAccessibilityEnabled.asStateFlow()
 
-  private val _isVolumeShortcutEnabled = MutableStateFlow(false)
-  val isVolumeShortcutEnabled: StateFlow<Boolean> = _isVolumeShortcutEnabled.asStateFlow()
-
   private val _ruleInput = MutableStateFlow("")
   val ruleInput: StateFlow<String> = _ruleInput.asStateFlow()
 
@@ -258,9 +255,8 @@ class LexiViewModel(
     }
   }
 
-  fun refreshAccessibilityStatus(isEnabled: Boolean, isVolumeShortcutEnabled: Boolean = false) {
+  fun refreshAccessibilityStatus(isEnabled: Boolean) {
     _isAccessibilityEnabled.value = isEnabled
-    _isVolumeShortcutEnabled.value = isVolumeShortcutEnabled
   }
 
   fun lockVault() {
