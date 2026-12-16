@@ -1,7 +1,6 @@
 package com.example.domain
 
 import java.net.IDN
-import java.net.URLDecoder
 import java.text.Normalizer
 
 object AdultContentMatcher {
@@ -69,6 +68,7 @@ object AdultContentMatcher {
       "javmost.com",
       "javbus.com",
       "chaturbate.com",
+      "chaturbate.tv",
       "stripchat.com",
       "bongacams.com",
       "cam4.com",
@@ -219,66 +219,22 @@ object AdultContentMatcher {
       "cuckoldwish.com",
     )
 
-  // Unambiguous adult stems & brand names checked ONLY inside domain/hostnames (excludes stems like "erome"/"milf"/"missav"/"sexcam" that collide with harmless words like jerome, milford, missavenue, sussexcam)
-  private val DOMAIN_SUBSTRING_STEMS =
-    listOf(
+  // Host tokens/stems on UNLISTED domains contribute at most 1 combined evidence toward the 3-evidence rule
+  private val UNLISTED_HOST_CLUE_TOKENS =
+    setOf(
       "porn",
       "porno",
-      "hentai",
-      "nsfw",
-      "xvideos",
-      "pornhub",
-      "xhamster",
-      "xnxx",
-      "redtube",
-      "youporn",
-      "spankbang",
-      "chaturbate",
-      "stripchat",
-      "bongacams",
-      "livejasmin",
-      "myfreecams",
-      "camsoda",
-      "onlyfans",
-      "fansly",
-      "brazzers",
-      "bangbros",
-      "realitykings",
-      "naughtyamerica",
-      "youjizz",
-      "tnaflix",
-      "empflix",
-      "cliphunter",
-      "thumbzilla",
-      "motherless",
-      "literotica",
-      "rule34",
-      "nhentai",
-      "camgirl",
-      "camwhore",
-      "erotica",
-      "bdsm",
-      "futanari",
-      "ahegao",
-      "redgifs",
-      "adultsite",
-      "xorgasmo",
-      "slutload",
-      "spankwire",
-      "nudevista",
-      "fapvid",
-      "fapello",
-      "hotmovs",
-    )
-
-  // Whole labels checked inside domain names (only unambiguous explicit labels; dual-meaning words like sex, nude, naked, lust, cum, escort require page confirmation)
-  private val DOMAIN_WHOLE_LABELS =
-    setOf(
+      "pornography",
       "xxx",
       "nsfw",
-      "fap",
-      "porn",
       "hentai",
+      "fap",
+      "milf",
+      "bdsm",
+      "camgirl",
+      "camgirls",
+      "sexcam",
+      "sexcams",
       "boobs",
       "tits",
       "pussy",
@@ -286,35 +242,26 @@ object AdultContentMatcher {
       "orgasm",
       "slut",
       "sluts",
-      "milf",
-      "bdsm",
-      "camgirl",
-      "camgirls",
-      "sexcam",
-      "sexcams",
+      "adult",
+      "18plus",
+      "sex",
+      "sexy",
+      "nude",
+      "nudes",
+      "naked",
+      "escort",
+      "escorts",
+      "cam",
+      "cams",
+      "webcam",
+      "erotic",
+      "erotica",
+      "lewd",
+      "uncensored",
+      "tube",
     )
 
-  // Doubtful/weak domain clues that contribute 1 evidence toward the 3-evidence rule on unlisted sites
-  private val DOUBTFUL_HOST_CLUES =
-    mapOf(
-      "adult" to "host_adult",
-      "18plus" to "host_18plus",
-      "sex" to "host_sex",
-      "sexy" to "host_sexy",
-      "nude" to "host_nude",
-      "nudes" to "host_nude",
-      "naked" to "host_naked",
-      "escort" to "host_escort",
-      "escorts" to "host_escort",
-      "cam" to "host_cam",
-      "cams" to "host_cam",
-      "webcam" to "host_cam",
-      "erotic" to "host_erotic",
-      "lewd" to "host_lewd",
-      "uncensored" to "host_uncensored",
-      "xxx" to "host_xxx",
-      "tube" to "host_tube",
-    )
+  private val UNLISTED_HOST_CLUE_STEMS = listOf("porn", "porno", "hentai", "nsfw")
 
   // Common Cyrillic, Greek, and Latin homoglyphs mapped to ASCII equivalents for lookalike detection
   private val CONFUSABLE_CHAR_MAP =
@@ -376,56 +323,6 @@ object AdultContentMatcher {
       'ß' to "ss",
     )
 
-  // Unambiguous adult search tokens (excludes dual-meaning words like sex, naked, nude, escort, stripper, dick, cock, vibrator, anal, fetish so searches like "Moby Dick", "Ford Escort", "naked cake", "biological sex", "paint stripper" never false-positive)
-  private val SEARCH_WHOLE_TOKENS =
-    setOf(
-      "xxx",
-      "porn",
-      "porno",
-      "pornography",
-      "hentai",
-      "nsfw",
-      "boobs",
-      "tits",
-      "pussy",
-      "dildo",
-      "milf",
-      "bdsm",
-      "camgirl",
-      "camgirls",
-      "webcamgirl",
-      "sexcam",
-      "sexcams",
-      "fap",
-      "onlyfans",
-      "fansly",
-      "chaturbate",
-      "stripchat",
-      "bongacams",
-      "livejasmin",
-      "brazzers",
-      "playboy",
-      "hustler",
-      "rule34",
-      "nhentai",
-      "redgifs",
-      "erome",
-      "javhd",
-      "missav",
-      "blowjob",
-      "handjob",
-      "creampie",
-      "gangbang",
-      "bukkake",
-      "deepthroat",
-      "pornhub",
-      "xvideos",
-      "xnxx",
-      "xhamster",
-      "redtube",
-      "youporn",
-      "spankbang",
-    )
 
   // Canonicalized unambiguous adult-entertainment page tokens (excludes clinical/educational terms like orgasm, masturbation, fetish, erotic so medical/Wikipedia articles are safe)
   private val PAGE_EXPLICIT_TOKEN_CANONICAL =
@@ -509,29 +406,6 @@ object AdultContentMatcher {
       "escorts near" to "escort_service",
     )
 
-  private val SEARCH_ENGINE_DOMAINS =
-    setOf(
-      "google.com",
-      "bing.com",
-      "duckduckgo.com",
-      "yahoo.com",
-      "search.yahoo.com",
-      "search.brave.com",
-      "ecosia.org",
-      "qwant.com",
-      "startpage.com",
-      "yandex.com",
-      "yandex.ru",
-      "baidu.com",
-      "ask.com",
-      "perplexity.ai",
-      "kagi.com",
-      "dogpile.com",
-      "searx.be",
-    )
-
-  private val SEARCH_QUERY_KEYS = setOf("q", "query", "p", "search_query", "k", "wd", "text")
-
   private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
   private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
 
@@ -549,49 +423,22 @@ object AdultContentMatcher {
   }
 
   /**
-   * Checks ONLY:
-   * 1. The domain/hostname + Punycode/homoglyph ASCII skeleton (never URL paths or non-search params like ?pwd=...)
-   * 2. Search query parameters when on a recognized search engine, OR plain non-URL search text
+   * Checks ONLY whether the bar text is a listed adult domain, adult TLD, or homoglyph/Punycode
+   * lookalike of a listed adult domain. Never inspects paths, search queries, or non-URL text.
    */
   fun isAdultUrlOrQuery(browserBarText: String): Boolean {
     val trimmed = browserBarText.trim().lowercase()
     if (trimmed.isEmpty()) return false
     if (isInternalScheme(trimmed)) return false
 
-    val host = extractHost(trimmed)
-
-    // 1. If it looks like a web host, inspect ONLY the domain/host (plus homoglyph skeleton)
-    if (host != null) {
-      val skeletonHost = normalizeHostSkeleton(host)
-      if (isKnownOrExplicitAdultHost(host) || isKnownOrExplicitAdultHost(skeletonHost)) {
-        return true
-      }
-
-      // Only inspect search query parameters on recognized search engine domains
-      if (isSearchEngineHost(host) || isSearchEngineHost(skeletonHost)) {
-        val queryPart = trimmed.substringAfter("?", "").substringBefore("#")
-        if (queryPart.isNotEmpty()) {
-          val pairs = queryPart.split("&")
-          for (pair in pairs) {
-            val key = pair.substringBefore("=").lowercase()
-            if (SEARCH_QUERY_KEYS.contains(key)) {
-              val queryVal = safeUrlDecode(pair.substringAfter("=", ""))
-              if (containsAdultSearchTokensOrStems(queryVal)) return true
-            }
-          }
-        }
-      }
-      return false
-    }
-
-    // 2. Plain omnibox search text (not a URL/domain)
-    return containsAdultSearchTokensOrStems(safeUrlDecode(trimmed))
+    val host = extractHost(trimmed) ?: return false
+    val skeletonHost = normalizeHostSkeleton(host)
+    return isKnownOrExplicitAdultHost(host) || isKnownOrExplicitAdultHost(skeletonHost)
   }
 
   /**
-   * Verifies doubtful / unlisted sites by requiring [requiredEvidences] (default 3) unique
-   * signals across page title, visible content, and weak host clues.
-   * Repeated instances of the same term/concept only count once.
+   * Verifies doubtful / unlisted sites and search results by requiring [requiredEvidences]
+   * (default 3) unique signals across page title, visible content, and at most 1 host clue.
    */
   fun evaluateUnlistedSite(
     browserBarText: String?,
@@ -616,16 +463,20 @@ object AdultContentMatcher {
   fun collectUniquePageEvidences(browserBarText: String?, pageTexts: List<String>): Set<String> {
     val evidences = LinkedHashSet<String>()
 
-    // 1. Weak host clues from unlisted domain name (if present)
+    // 1. At most 1 combined host clue from an unlisted domain name (never blocks on its own)
     if (!browserBarText.isNullOrBlank()) {
       val trimmed = browserBarText.trim().lowercase()
       if (!isInternalScheme(trimmed)) {
         val host = extractHost(trimmed)
         if (host != null) {
           val skeleton = normalizeHostSkeleton(host)
-          val hostTokens = skeleton.split(TOKEN_SPLIT_REGEX)
-          for (token in hostTokens) {
-            DOUBTFUL_HOST_CLUES[token]?.let { evidences.add(it) }
+          val hostWithoutTld = skeleton.substringBeforeLast(".")
+          val hostTokens = hostWithoutTld.split(TOKEN_SPLIT_REGEX)
+          val hasHostClue =
+            hostTokens.any { token -> UNLISTED_HOST_CLUE_TOKENS.contains(token) } ||
+              UNLISTED_HOST_CLUE_STEMS.any { stem -> hostWithoutTld.contains(stem) }
+          if (hasHostClue) {
+            evidences.add("host_clue")
           }
         }
       }
@@ -697,44 +548,6 @@ object AdultContentMatcher {
     val tld = host.substringAfterLast(".")
     if (ADULT_TLDS.contains(tld)) return true
 
-    if (KNOWN_ADULT_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }) {
-      return true
-    }
-
-    val hostWithoutTld = host.substringBeforeLast(".")
-    if (DOMAIN_SUBSTRING_STEMS.any { stem -> hostWithoutTld.contains(stem) }) {
-      return true
-    }
-
-    val hostLabels = hostWithoutTld.split(TOKEN_SPLIT_REGEX)
-    return hostLabels.any { label -> label.isNotEmpty() && DOMAIN_WHOLE_LABELS.contains(label) }
-  }
-
-  private fun isSearchEngineHost(host: String): Boolean {
-    if (host == "google" || host.startsWith("google.") || host.contains(".google.")) return true
-    if (host.startsWith("yandex.") || host.contains(".yandex.")) return true
-    return SEARCH_ENGINE_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
-  }
-
-  private fun containsAdultSearchTokensOrStems(text: String): Boolean {
-    val lower = text.lowercase()
-    if (PAGE_EXPLICIT_PHRASE_CANONICAL.any { (phrase, _) -> lower.contains(phrase) }) {
-      return true
-    }
-    val tokens = lower.split(TOKEN_SPLIT_REGEX)
-    for (token in tokens) {
-      if (token.isEmpty()) continue
-      if (SEARCH_WHOLE_TOKENS.contains(token)) return true
-      if (DOMAIN_SUBSTRING_STEMS.any { stem -> token.contains(stem) }) return true
-    }
-    return false
-  }
-
-  private fun safeUrlDecode(value: String): String {
-    return try {
-      URLDecoder.decode(value.replace("+", " "), "UTF-8").lowercase()
-    } catch (_: Exception) {
-      value.lowercase()
-    }
+    return KNOWN_ADULT_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
   }
 }

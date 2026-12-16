@@ -17,32 +17,53 @@ class AdultContentMatcherTest {
   }
 
   @Test
-  fun blocksAdultTldsAndAdultDomainStems() {
+  fun blocksAdultTlds_whileUnlistedUrlsRequireThreeEvidences() {
     assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://randomsite.xxx/watch"))
     assertTrue(AdultContentMatcher.isAdultUrlOrQuery("videos.adult"))
     assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://stream.porn/home"))
-    assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://unknownpornportal.net"))
-    assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://newhentaistream.org"))
+
+    // Unlisted domains never block from domain/substring alone (1 host evidence max)
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://eporn.com/"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://unknownpornportal.net"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://newhentaistream.org"))
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://eporn.com/",
+        listOf("Welcome", "Information Portal"),
+      )
+    )
+
+    // Unlisted domain + 2 additional unique page evidences (total 3) blocks
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://unknownpornportal.net/watch",
+        listOf("Watch Free XXX", "Live Sex Cams"),
+      )
+    )
   }
 
   @Test
-  fun blocksExplicitSearchQueries_withoutBlockingSafeSearches() {
-    assertTrue(
-      AdultContentMatcher.isAdultUrlOrQuery("https://www.google.com/search?q=free+porn+videos")
-    )
-    assertTrue(
-      AdultContentMatcher.isAdultUrlOrQuery("https://duckduckgo.com/?q=hot%20sex%20clips")
-    )
-    assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://www.bing.com/search?q=hentai"))
+  fun neverBlocksNonUrlSearchText_andChecksSearchResultsWithThreeEvidences() {
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("eporn"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("porn"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("free porn videos"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://www.google.com/search?q=eporn"))
+    assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://www.bing.com/search?q=hentai"))
 
+    // Search results with 0-2 evidences are allowed
     assertFalse(
-      AdultContentMatcher.isAdultUrlOrQuery("https://www.google.com/search?q=essex+weather+today")
+      AdultContentMatcher.isBlockedContent(
+        "https://www.google.com/search?q=eporn",
+        listOf("eporn - Search Results", "e-Procurement Portal Guide"),
+      )
     )
-    assertFalse(
-      AdultContentMatcher.isAdultUrlOrQuery("https://www.google.com/search?q=java+tutorial")
-    )
-    assertFalse(
-      AdultContentMatcher.isAdultUrlOrQuery("https://en.wikipedia.org/wiki/Sussex")
+
+    // Search results with 3+ unique explicit adult evidences are blocked
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://www.google.com/search?q=eporn",
+        listOf("Free Porn Videos", "Pornhub Official", "Watch XXX Clips"),
+      )
     )
   }
 

@@ -389,4 +389,51 @@ class AdultBlockerStressTest {
       )
     )
   }
+
+  @Test
+  fun epornAndSearchBarTyping_neverBlockedWithoutThreePageEvidences() {
+    // Typing plain text or search queries never blocks on its own
+    assertFalse(AdultContentMatcher.isBlockedContent("eporn", emptyList()))
+    assertFalse(AdultContentMatcher.isBlockedContent("eporn", listOf("Google Search")))
+    assertFalse(AdultContentMatcher.isBlockedContent("porn", emptyList()))
+
+    // Search results for "eporn" with < 3 unique explicit evidences are allowed
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://www.google.com/search?q=eporn",
+        listOf("Search Results for eporn", "Did you mean: Epson?"),
+      )
+    )
+
+    // Search results for "eporn" with 3+ unique explicit evidences are blocked
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://www.google.com/search?q=eporn",
+        listOf("Watch Free Porn", "XXX Adult Videos", "NSFW Clips"),
+      )
+    )
+
+    // Unlisted domain contributes at most 1 host evidence (even with multiple words in host)
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://free-porn-xxx-cam.example/",
+        listOf("Home", "About Us"),
+      )
+    )
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://eporn.com/",
+        listOf("Home", "Documentation"),
+      )
+    )
+
+    // Unlisted domain + 2 page evidences (total 3) blocks; listed eporner.com blocks immediately
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://eporn.com/",
+        listOf("Free XXX Videos", "Live Sex Cams"),
+      )
+    )
+    assertTrue(AdultContentMatcher.isAdultUrlOrQuery("https://eporner.com/"))
+  }
 }
