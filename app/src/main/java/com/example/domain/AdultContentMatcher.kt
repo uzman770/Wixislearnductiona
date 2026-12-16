@@ -1,6 +1,8 @@
 package com.example.domain
 
+import java.net.IDN
 import java.net.URLDecoder
+import java.text.Normalizer
 
 object AdultContentMatcher {
 
@@ -11,8 +13,11 @@ object AdultContentMatcher {
     setOf(
       "pornhub.com",
       "pornhub.org",
+      "pornhub.net",
       "pornhubpremium.com",
       "xvideos.com",
+      "xvideos.red",
+      "xvideos.net",
       "xvideos2.com",
       "xvideos.es",
       "xnxx.com",
@@ -58,6 +63,7 @@ object AdultContentMatcher {
       "vjav.com",
       "missav.com",
       "missav.ws",
+      "missav.ai",
       "jable.tv",
       "javhd.com",
       "javmost.com",
@@ -82,6 +88,7 @@ object AdultContentMatcher {
       "simpcity.su",
       "erome.com",
       "redgifs.com",
+      "redgif.com",
       "scrolller.com",
       "imagefap.com",
       "brazzers.com",
@@ -99,6 +106,10 @@ object AdultContentMatcher {
       "digitalplayground.com",
       "twistys.com",
       "babes.com",
+      "adultsite.com",
+      "adult.com",
+      "adultempire.com",
+      "adultdvdempire.com",
       "adultfriendfinder.com",
       "ashleymadison.com",
       "literotica.com",
@@ -139,7 +150,6 @@ object AdultContentMatcher {
       "alphaporno.com",
       "analdin.com",
       "bigporn.com",
-      "bois.com",
       "boundhub.com",
       "camwhores.tv",
       "cliphunter.com",
@@ -177,7 +187,6 @@ object AdultContentMatcher {
       "proporn.com",
       "pussyspace.com",
       "sexu.com",
-      "shameless.com",
       "slutload.com",
       "spankwire.com",
       "stileproject.com",
@@ -200,9 +209,17 @@ object AdultContentMatcher {
       "xxxbunker.com",
       "yespornplease.sexy",
       "zbporn.com",
+      "cambro.io",
+      "boyfriendtv.pro",
+      "xorgasmo.com",
+      "18lust.com",
+      "3movs.blog",
+      "11pornxxx.com",
+      "blackchubbyporn.com",
+      "cuckoldwish.com",
     )
 
-  // Unambiguous adult stems checked ONLY inside domain/hostnames (never URL paths or non-search tokens)
+  // Unambiguous adult stems & brand names checked ONLY inside domain/hostnames (excludes stems like "erome"/"milf"/"missav"/"sexcam" that collide with harmless words like jerome, milford, missavenue, sussexcam)
   private val DOMAIN_SUBSTRING_STEMS =
     listOf(
       "porn",
@@ -220,83 +237,172 @@ object AdultContentMatcher {
       "stripchat",
       "bongacams",
       "livejasmin",
+      "myfreecams",
+      "camsoda",
       "onlyfans",
+      "fansly",
+      "brazzers",
+      "bangbros",
+      "realitykings",
+      "naughtyamerica",
+      "youjizz",
+      "tnaflix",
+      "empflix",
+      "cliphunter",
+      "thumbzilla",
+      "motherless",
+      "literotica",
       "rule34",
       "nhentai",
       "camgirl",
-      "sexcam",
-      "sexchat",
-      "sexvideo",
-      "sexsite",
+      "camwhore",
       "erotica",
-      "milf",
       "bdsm",
       "futanari",
       "ahegao",
       "redgifs",
-      "erome",
+      "adultsite",
+      "xorgasmo",
+      "slutload",
+      "spankwire",
+      "nudevista",
+      "fapvid",
+      "fapello",
+      "hotmovs",
     )
 
-  // Whole labels checked inside domain names (e.g., sex.example.com or nsfw-hub.net)
+  // Whole labels checked inside domain names (only unambiguous explicit labels; dual-meaning words like sex, nude, naked, lust, cum, escort require page confirmation)
   private val DOMAIN_WHOLE_LABELS =
-    setOf("xxx", "sex", "sexy", "nsfw", "nude", "nudes", "fap", "porn", "hentai")
+    setOf(
+      "xxx",
+      "nsfw",
+      "fap",
+      "porn",
+      "hentai",
+      "boobs",
+      "tits",
+      "pussy",
+      "dildo",
+      "orgasm",
+      "slut",
+      "sluts",
+      "milf",
+      "bdsm",
+      "camgirl",
+      "camgirls",
+      "sexcam",
+      "sexcams",
+    )
 
   // Doubtful/weak domain clues that contribute 1 evidence toward the 3-evidence rule on unlisted sites
   private val DOUBTFUL_HOST_CLUES =
     mapOf(
       "adult" to "host_adult",
       "18plus" to "host_18plus",
+      "sex" to "host_sex",
+      "sexy" to "host_sexy",
+      "nude" to "host_nude",
+      "nudes" to "host_nude",
+      "naked" to "host_naked",
       "escort" to "host_escort",
+      "escorts" to "host_escort",
       "cam" to "host_cam",
       "cams" to "host_cam",
       "webcam" to "host_cam",
-      "fetish" to "host_fetish",
       "erotic" to "host_erotic",
-      "naked" to "host_naked",
-      "boobs" to "host_boobs",
-      "tits" to "host_tits",
       "lewd" to "host_lewd",
       "uncensored" to "host_uncensored",
+      "xxx" to "host_xxx",
+      "tube" to "host_tube",
     )
 
-  // Explicit search query tokens (checked ONLY on recognized search engines or plain omnibox searches)
+  // Common Cyrillic, Greek, and Latin homoglyphs mapped to ASCII equivalents for lookalike detection
+  private val CONFUSABLE_CHAR_MAP =
+    mapOf(
+      'а' to "a",
+      'в' to "b",
+      'с' to "c",
+      'ԁ' to "d",
+      'е' to "e",
+      'ё' to "e",
+      'є' to "e",
+      'ғ' to "f",
+      'ɡ' to "g",
+      'һ' to "h",
+      'н' to "h",
+      'і' to "i",
+      'ї' to "i",
+      'ӏ' to "l",
+      'ј' to "j",
+      'к' to "k",
+      'қ' to "k",
+      'м' to "m",
+      'ո' to "n",
+      'о' to "o",
+      'ө' to "o",
+      'р' to "p",
+      'ԛ' to "q",
+      'г' to "r",
+      'ѕ' to "s",
+      'т' to "t",
+      'у' to "y",
+      'ү' to "y",
+      'ѵ' to "v",
+      'ԝ' to "w",
+      'х' to "x",
+      'α' to "a",
+      'β' to "b",
+      'ε' to "e",
+      'ζ' to "z",
+      'η' to "n",
+      'ι' to "i",
+      'κ' to "k",
+      'μ' to "m",
+      'ν' to "v",
+      'ο' to "o",
+      'ρ' to "p",
+      'ς' to "c",
+      'σ' to "o",
+      'τ' to "t",
+      'υ' to "u",
+      'χ' to "x",
+      'ø' to "o",
+      'ł' to "l",
+      'đ' to "d",
+      'ð' to "d",
+      'þ' to "p",
+      'ı' to "i",
+      'ℓ' to "l",
+      'ß' to "ss",
+    )
+
+  // Unambiguous adult search tokens (excludes dual-meaning words like sex, naked, nude, escort, stripper, dick, cock, vibrator, anal, fetish so searches like "Moby Dick", "Ford Escort", "naked cake", "biological sex", "paint stripper" never false-positive)
   private val SEARCH_WHOLE_TOKENS =
     setOf(
       "xxx",
-      "sex",
-      "sexy",
       "porn",
       "porno",
       "pornography",
       "hentai",
       "nsfw",
-      "nude",
-      "nudes",
-      "naked",
       "boobs",
       "tits",
       "pussy",
-      "cock",
-      "dick",
       "dildo",
-      "vibrator",
-      "fetish",
-      "erotic",
-      "erotica",
       "milf",
       "bdsm",
-      "escort",
-      "escorts",
-      "stripper",
-      "strippers",
       "camgirl",
       "camgirls",
       "webcamgirl",
+      "sexcam",
+      "sexcams",
       "fap",
       "onlyfans",
       "fansly",
       "chaturbate",
       "stripchat",
+      "bongacams",
+      "livejasmin",
       "brazzers",
       "playboy",
       "hustler",
@@ -312,13 +418,16 @@ object AdultContentMatcher {
       "gangbang",
       "bukkake",
       "deepthroat",
-      "anal",
-      "orgasm",
-      "masturbate",
-      "masturbation",
+      "pornhub",
+      "xvideos",
+      "xnxx",
+      "xhamster",
+      "redtube",
+      "youporn",
+      "spankbang",
     )
 
-  // Canonicalized explicit page tokens for unlisted-site 3-evidence scoring
+  // Canonicalized unambiguous adult-entertainment page tokens (excludes clinical/educational terms like orgasm, masturbation, fetish, erotic so medical/Wikipedia articles are safe)
   private val PAGE_EXPLICIT_TOKEN_CANONICAL =
     mapOf(
       "porn" to "porn",
@@ -361,13 +470,6 @@ object AdultContentMatcher {
       "pussy" to "pussy",
       "dildo" to "dildo",
       "fap" to "fap",
-      "erotica" to "erotica",
-      "erotic" to "erotica",
-      "nudes" to "nudes",
-      "masturbate" to "masturbation",
-      "masturbation" to "masturbation",
-      "orgasm" to "orgasm",
-      "fetish" to "fetish",
     )
 
   // Explicit multi-word phrases mapped to canonical concept keys so variations don't double-count
@@ -382,6 +484,7 @@ object AdultContentMatcher {
       "adult cam" to "sex_cam",
       "adult cams" to "sex_cam",
       "adult chat" to "sex_chat",
+      "free sex" to "free_sex",
       "free sex video" to "sex_video",
       "free sex videos" to "sex_video",
       "watch sex" to "sex_video",
@@ -389,6 +492,7 @@ object AdultContentMatcher {
       "hot sex" to "hot_sex",
       "sex video" to "sex_video",
       "sex videos" to "sex_video",
+      "sex clips" to "sex_video",
       "sex cam" to "sex_cam",
       "sex cams" to "sex_cam",
       "sex chat" to "sex_chat",
@@ -401,6 +505,8 @@ object AdultContentMatcher {
       "explicit content" to "explicit_content",
       "hot girls live" to "live_cam_girls",
       "amateur clips" to "amateur_clips",
+      "escort service" to "escort_service",
+      "escorts near" to "escort_service",
     )
 
   private val SEARCH_ENGINE_DOMAINS =
@@ -427,6 +533,7 @@ object AdultContentMatcher {
   private val SEARCH_QUERY_KEYS = setOf("q", "query", "p", "search_query", "k", "wd", "text")
 
   private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
+  private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
 
   const val REQUIRED_UNLISTED_EVIDENCES = 3
 
@@ -443,7 +550,7 @@ object AdultContentMatcher {
 
   /**
    * Checks ONLY:
-   * 1. The domain/hostname (never URL path segments, video IDs, or non-search params like ?pwd=...)
+   * 1. The domain/hostname + Punycode/homoglyph ASCII skeleton (never URL paths or non-search params like ?pwd=...)
    * 2. Search query parameters when on a recognized search engine, OR plain non-URL search text
    */
   fun isAdultUrlOrQuery(browserBarText: String): Boolean {
@@ -453,12 +560,15 @@ object AdultContentMatcher {
 
     val host = extractHost(trimmed)
 
-    // 1. If it looks like a web host, inspect ONLY the domain/host (never paths or non-search params)
+    // 1. If it looks like a web host, inspect ONLY the domain/host (plus homoglyph skeleton)
     if (host != null) {
-      if (isKnownOrExplicitAdultHost(host)) return true
+      val skeletonHost = normalizeHostSkeleton(host)
+      if (isKnownOrExplicitAdultHost(host) || isKnownOrExplicitAdultHost(skeletonHost)) {
+        return true
+      }
 
       // Only inspect search query parameters on recognized search engine domains
-      if (isSearchEngineHost(host)) {
+      if (isSearchEngineHost(host) || isSearchEngineHost(skeletonHost)) {
         val queryPart = trimmed.substringAfter("?", "").substringBefore("#")
         if (queryPart.isNotEmpty()) {
           val pairs = queryPart.split("&")
@@ -512,7 +622,8 @@ object AdultContentMatcher {
       if (!isInternalScheme(trimmed)) {
         val host = extractHost(trimmed)
         if (host != null) {
-          val hostTokens = host.split(TOKEN_SPLIT_REGEX)
+          val skeleton = normalizeHostSkeleton(host)
+          val hostTokens = skeleton.split(TOKEN_SPLIT_REGEX)
           for (token in hostTokens) {
             DOUBTFUL_HOST_CLUES[token]?.let { evidences.add(it) }
           }
@@ -563,6 +674,23 @@ object AdultContentMatcher {
       return null
     }
     return hostOnly
+  }
+
+  internal fun normalizeHostSkeleton(host: String): String {
+    val unicodeHost =
+      runCatching { IDN.toUnicode(host) }.getOrDefault(host).lowercase()
+    val decomposed = Normalizer.normalize(unicodeHost, Normalizer.Form.NFD)
+    val noMarks = COMBINING_MARKS_REGEX.replace(decomposed, "")
+    val out = StringBuilder(noMarks.length)
+    for (ch in noMarks) {
+      val mapped = CONFUSABLE_CHAR_MAP[ch]
+      if (mapped != null) {
+        out.append(mapped)
+      } else {
+        out.append(ch)
+      }
+    }
+    return out.toString().removePrefix("www.")
   }
 
   private fun isKnownOrExplicitAdultHost(host: String): Boolean {
