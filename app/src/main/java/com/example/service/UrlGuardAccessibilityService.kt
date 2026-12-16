@@ -17,12 +17,12 @@ import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import com.example.data.local.LexiDatabase
 import com.example.data.local.VaultPreferences
 import com.example.domain.AdultContentMatcher
+import com.example.domain.RecurringStrictSchedule
 import com.example.domain.StrictModeConfig
+import com.example.domain.StrictModeEvaluator
 import com.example.domain.TamperGuardMatcher
-import com.example.domain.UrlRuleMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,10 +36,9 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private val keyLock = Any()
 
-  @Volatile private var isBlockerEnabled: Boolean = true
   @Volatile private var isAdultBlockEnabled: Boolean = false
   @Volatile private var strictModeConfig: StrictModeConfig = StrictModeConfig()
-  @Volatile private var enabledPatterns: List<String> = emptyList()
+  @Volatile private var recurringSchedules: List<RecurringStrictSchedule> = emptyList()
   @Volatile private var lastBrowserBlockTimestamp: Long = 0L
   @Volatile private var redirectInFlightUntil: Long = 0L
   @Volatile private var lastTamperBlockTimestamp: Long = 0L
@@ -54,39 +53,43 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     isServiceConnectedFlag = true
-    val db = LexiDatabase.getInstance(applicationContext)
     val prefs = VaultPreferences(applicationContext)
 
-    syncKeyFilterFlag(strictModeConfig.isActiveAt(System.currentTimeMillis()))
+    syncKeyFilterFlag(isStrictActiveAt(System.currentTimeMillis()))
 
-    serviceScope.launch {
-      prefs.isBlockerEnabled.collectLatest { enabled -> isBlockerEnabled = enabled }
-    }
     serviceScope.launch {
       prefs.isAdultBlockEnabled.collectLatest { enabled -> isAdultBlockEnabled = enabled }
     }
     serviceScope.launch {
       prefs.strictModeConfig.collectLatest { config ->
         strictModeConfig = config
-        syncKeyFilterFlag(config.isActiveAt(System.currentTimeMillis()))
+        syncKeyFilterFlag(isStrictActiveAt(System.currentTimeMillis()))
       }
     }
     serviceScope.launch {
-      db.blockedRuleDao().getEnabledRulesFlow().collectLatest { rules ->
-        enabledPatterns = rules.map { it.pattern }
+      prefs.recurringSchedules.collectLatest { schedules ->
+        recurringSchedules = schedules
+        syncKeyFilterFlag(isStrictActiveAt(System.currentTimeMillis()))
       }
     }
+  }
+
+  private fun isStrictActiveAt(nowMillis: Long): Boolean {
+    return StrictModeEvaluator.isEffectiveStrictActiveAt(
+      oneTime = strictModeConfig,
+      recurring = recurringSchedules,
+      nowMillis = nowMillis,
+    )
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     if (event == null) return
     val now = System.currentTimeMillis()
-    val isStrictActive = strictModeConfig.isActiveAt(now)
+    val isStrictActive = isStrictActiveAt(now)
     syncKeyFilterFlag(isStrictActive)
 
-    val effectiveCustomBlocking = isBlockerEnabled || isStrictActive
     val effectiveAdultBlocking = isAdultBlockEnabled || isStrictActive
-    if (!effectiveCustomBlocking && !effectiveAdultBlocking) return
+    if (!effectiveAdultBlocking) return
 
     val pkg = event.packageName?.toString() ?: return
     if (pkg == packageName) return
@@ -106,10 +109,8 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       }
     }
 
-    // 2. Browser URL & Clean Focus Filter: redirect inside the exact same tab
+    // 2. Clean Focus Filter: domain-only + search-engine + 3-evidence unlisted verification
     if (now < redirectInFlightUntil) return
-    val patterns = if (effectiveCustomBlocking) enabledPatterns else emptyList()
-    if (patterns.isEmpty() && !effectiveAdultBlocking) return
     if (!isBrowserOrWebContainer(pkg)) return
 
     val urlNode = findActiveUrlNode(root, pkg, allowFocused = true)
@@ -120,8 +121,8 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       return
     }
 
-    val pageTexts = if (effectiveAdultBlocking) collectBrowserPageTexts(root) else emptyList()
-    if (!isCurrentBrowserPageBlocked(detectedUrl, pageTexts, patterns, effectiveAdultBlocking)) {
+    val pageTexts = collectBrowserPageTexts(root)
+    if (!isCurrentBrowserPageBlocked(detectedUrl, pageTexts, effectiveAdultBlocking)) {
       return
     }
 
@@ -130,12 +131,11 @@ class UrlGuardAccessibilityService : AccessibilityService() {
       val postUrl = findActiveUrlNode(postRoot, pkg, allowFocused = true)?.text?.toString()
       if (isRedirectTargetUrl(postUrl)) return@triggerSameTabRedirect false
 
-      val postStrict = strictModeConfig.isActiveAt(System.currentTimeMillis())
-      val postCustom = isBlockerEnabled || postStrict
+      val postStrict = isStrictActiveAt(System.currentTimeMillis())
       val postAdult = isAdultBlockEnabled || postStrict
-      val postPatterns = if (postCustom) enabledPatterns else emptyList()
-      val postPageTexts = if (postAdult) collectBrowserPageTexts(postRoot) else emptyList()
-      isCurrentBrowserPageBlocked(postUrl, postPageTexts, postPatterns, postAdult)
+      if (!postAdult) return@triggerSameTabRedirect false
+      val postPageTexts = collectBrowserPageTexts(postRoot)
+      isCurrentBrowserPageBlocked(postUrl, postPageTexts, postAdult)
     }
   }
 
@@ -147,29 +147,17 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   private fun isCurrentBrowserPageBlocked(
     detectedUrl: String?,
     pageTexts: List<String>,
-    patterns: List<String>,
     effectiveAdultBlocking: Boolean,
   ): Boolean {
+    if (!effectiveAdultBlocking) return false
     if (isRedirectTargetUrl(detectedUrl)) return false
-
-    if (detectedUrl != null) {
-      if (patterns.any { pattern -> UrlRuleMatcher.matchesBrowserText(detectedUrl, pattern) }) {
-        return true
-      }
-      if (effectiveAdultBlocking && AdultContentMatcher.isAdultUrlOrQuery(detectedUrl)) {
-        return true
-      }
-    }
-    if (effectiveAdultBlocking && AdultContentMatcher.isAdultPageText(pageTexts)) {
-      return true
-    }
-    return false
+    return AdultContentMatcher.isBlockedContent(detectedUrl, pageTexts)
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean {
     if (event == null) return false
     val now = System.currentTimeMillis()
-    if (!strictModeConfig.isActiveAt(now)) {
+    if (!isStrictActiveAt(now)) {
       synchronized(keyLock) {
         volumeUpDownAt = 0L
         volumeDownDownAt = 0L
@@ -532,20 +520,20 @@ class UrlGuardAccessibilityService : AccessibilityService() {
   }
 
   private fun collectBrowserPageTexts(root: AccessibilityNodeInfo): List<String> {
-    val texts = ArrayList<String>(24)
+    val texts = ArrayList<String>(36)
     val stack = ArrayDeque<AccessibilityNodeInfo>()
     stack.add(root)
     var visited = 0
-    while (stack.isNotEmpty() && visited < MAX_NODES_TRAVERSAL && texts.size < 28) {
+    while (stack.isNotEmpty() && visited < MAX_PAGE_NODES_TRAVERSAL && texts.size < 40) {
       val node = stack.removeFirst()
       visited++
       if (!node.isFocused) {
         val text = node.text?.toString()?.trim()
-        if (!text.isNullOrEmpty() && text.length in 3..120) {
+        if (!text.isNullOrEmpty() && text.length in 3..160) {
           texts.add(text)
         }
         val desc = node.contentDescription?.toString()?.trim()
-        if (!desc.isNullOrEmpty() && desc.length in 3..120) {
+        if (!desc.isNullOrEmpty() && desc.length in 3..160) {
           texts.add(desc)
         }
       }
@@ -627,6 +615,7 @@ class UrlGuardAccessibilityService : AccessibilityService() {
     private const val TAMPER_DEBOUNCE_MS = 600L
     private const val VOLUME_HOLD_RESET_MS = 15_000L
     private const val MAX_NODES_TRAVERSAL = 90
+    private const val MAX_PAGE_NODES_TRAVERSAL = 140
     private const val MAX_SUGGESTION_NODES = 240
 
     private val KNOWN_BROWSER_PACKAGES =

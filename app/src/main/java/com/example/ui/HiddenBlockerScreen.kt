@@ -3,12 +3,9 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,14 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -43,15 +34,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -71,10 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.domain.BlockedRule
-
-private val PRESET_BLOCKED_URLS =
-  listOf("youtube.com/shorts", "instagram.com", "tiktok.com", "reddit.com")
+import com.example.domain.StrictScheduleRepeat
 
 private enum class VaultUtilityDrawer {
   NONE,
@@ -82,33 +67,32 @@ private enum class VaultUtilityDrawer {
   SECRET_CODE,
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HiddenBlockerScreen(
-  isBlockerEnabled: Boolean,
   isAdultBlockEnabled: Boolean,
   isAccessibilityEnabled: Boolean,
   strictState: StrictUiState,
-  blockedRules: List<BlockedRule>,
-  ruleInput: String,
-  ruleError: String?,
   newSecretCode: String,
   codeFeedback: String?,
   currentApiKey: String,
   apiKeyInput: String,
   apiKeyFeedback: String?,
-  onToggleBlocker: (Boolean) -> Unit,
   onToggleAdultBlock: (Boolean) -> Unit,
   onSelectStrictStart: (Long) -> Unit,
   onSelectStrictEnd: (Long) -> Unit,
   onApplyStrictPreset: (Long) -> Unit,
   onEnableOrUpdateStrict: () -> Unit,
   onCancelStrict: () -> Unit,
+  onSaveRecurringSchedule: (
+    editingId: String?,
+    repeatType: StrictScheduleRepeat,
+    daysOfWeek: Set<Int>,
+    startMinuteOfDay: Int,
+    endMinuteOfDay: Int,
+  ) -> Unit,
+  onToggleRecurringSchedule: (String, Boolean) -> Unit,
+  onDeleteRecurringSchedule: (String) -> Unit,
   onOpenAccessibilitySettings: () -> Unit,
-  onRuleInputChange: (String) -> Unit,
-  onAddRule: (String?) -> Unit,
-  onToggleRule: (Int, Boolean) -> Unit,
-  onDeleteRule: (Int) -> Unit,
   onNewSecretCodeChange: (String) -> Unit,
   onUpdateSecretCode: () -> Unit,
   onApiKeyInputChange: (String) -> Unit,
@@ -119,11 +103,9 @@ fun HiddenBlockerScreen(
   BackHandler(onBack = onLockVault)
   val keyboardController = LocalSoftwareKeyboardController.current
   var showApiKey by remember { mutableStateOf(false) }
-  var showCustomUrls by remember { mutableStateOf(false) }
   var activeDrawer by remember { mutableStateOf(VaultUtilityDrawer.NONE) }
 
   val isStrictLocked = strictState.isActiveNow
-  val effectiveBlockerChecked = isBlockerEnabled || isStrictLocked
   val effectiveAdultChecked = isAdultBlockEnabled || isStrictLocked
 
   Scaffold(
@@ -238,7 +220,7 @@ fun HiddenBlockerScreen(
           }
         }
 
-        // Strict Mode Schedule Card
+        // Strict Mode Schedule Card (One-Time + Daily/Weekly)
         item {
           StrictScheduleCard(
             strictState = strictState,
@@ -247,199 +229,10 @@ fun HiddenBlockerScreen(
             onApplyPresetDuration = onApplyStrictPreset,
             onEnableOrUpdate = onEnableOrUpdateStrict,
             onCancelSchedule = onCancelStrict,
+            onSaveRecurringSchedule = onSaveRecurringSchedule,
+            onToggleRecurringSchedule = onToggleRecurringSchedule,
+            onDeleteRecurringSchedule = onDeleteRecurringSchedule,
           )
-        }
-
-        // Collapsible Custom URL Rules Section (Optional, collapsed by default)
-        item {
-          Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-              Row(
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clickable { showCustomUrls = !showCustomUrls }
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .testTag("custom_urls_toggle_header"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Language,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = stringResource(R.string.custom_urls_section_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                  Text(
-                    text =
-                      if (blockedRules.isEmpty()) "Optional • Tap to add specific sites"
-                      else "${blockedRules.size} rules • ${if (effectiveBlockerChecked) "Active" else "Paused"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-                Icon(
-                  imageVector =
-                    if (showCustomUrls) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                  contentDescription =
-                    if (showCustomUrls) "Collapse custom URLs" else "Expand custom URLs",
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-
-              AnimatedVisibility(visible = showCustomUrls) {
-                Column(
-                  modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                  verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                  // Custom URL Blocker Switch
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    Icon(
-                      imageVector = if (isStrictLocked) Icons.Rounded.Lock else Icons.Rounded.Shield,
-                      contentDescription = null,
-                      tint =
-                        if (effectiveBlockerChecked) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                      modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                      Text(
-                        text = stringResource(R.string.guard_toggle_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                      )
-                      Text(
-                        text =
-                          when {
-                            isStrictLocked ->
-                              "Locked ON until ${formatDateTime(strictState.activeEndMillis)}"
-                            isBlockerEnabled -> stringResource(R.string.guard_toggle_on)
-                            else -> stringResource(R.string.guard_toggle_off)
-                          },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                    }
-                    Switch(
-                      checked = effectiveBlockerChecked,
-                      enabled = !isStrictLocked,
-                      onCheckedChange = onToggleBlocker,
-                      modifier = Modifier.testTag("guard_master_switch"),
-                    )
-                  }
-
-                  Text(
-                    text = stringResource(R.string.add_url_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-
-                  OutlinedTextField(
-                    value = ruleInput,
-                    onValueChange = onRuleInputChange,
-                    placeholder = {
-                      Text(
-                        text = stringResource(R.string.add_url_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                      )
-                    },
-                    singleLine = true,
-                    isError = ruleError != null,
-                    supportingText = ruleError?.let { err -> { Text(err) } },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions =
-                      KeyboardActions(
-                        onDone = {
-                          keyboardController?.hide()
-                          onAddRule(null)
-                        }
-                      ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("blocked_url_input"),
-                  )
-
-                  Button(
-                    onClick = {
-                      keyboardController?.hide()
-                      onAddRule(null)
-                    },
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("add_url_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.Add,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(text = stringResource(R.string.add_url_button))
-                  }
-
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    PRESET_BLOCKED_URLS.forEach { preset ->
-                      SuggestionChip(
-                        onClick = { onAddRule(preset) },
-                        label = { Text("+ $preset", style = MaterialTheme.typography.bodySmall) },
-                      )
-                    }
-                  }
-
-                  Text(
-                    text = "${stringResource(R.string.blocked_list_heading)} (${blockedRules.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-
-                  if (blockedRules.isEmpty()) {
-                    Surface(
-                      shape = MaterialTheme.shapes.medium,
-                      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                      modifier = Modifier.fillMaxWidth(),
-                    ) {
-                      Text(
-                        text = stringResource(R.string.blocked_list_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(14.dp),
-                      )
-                    }
-                  } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                      blockedRules.forEach { rule ->
-                        BlockedRuleRow(
-                          rule = rule,
-                          isStrictLocked = isStrictLocked,
-                          onToggle = { enabled -> onToggleRule(rule.id, enabled) },
-                          onDelete = { onDeleteRule(rule.id) },
-                        )
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
         }
 
         // Compact Expandable Action Buttons & Drawers for API Key and Secret Code
@@ -681,83 +474,6 @@ private fun maskApiKey(key: String): String {
   val trimmed = key.trim()
   if (trimmed.length <= 8) return "••••••••"
   return "${trimmed.take(4)}••••${trimmed.takeLast(4)}"
-}
-
-@Composable
-private fun BlockedRuleRow(
-  rule: BlockedRule,
-  isStrictLocked: Boolean,
-  onToggle: (Boolean) -> Unit,
-  onDelete: () -> Unit,
-) {
-  Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("blocked_rule_${rule.pattern}"),
-  ) {
-    Row(
-      modifier =
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = rule.pattern,
-          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-          color =
-            if (rule.isEnabled) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-          text =
-            when {
-              isStrictLocked && rule.isEnabled -> "Locked blocked"
-              rule.isEnabled -> "Blocked"
-              else -> "Paused"
-            },
-          style = MaterialTheme.typography.bodySmall,
-          color =
-            if (rule.isEnabled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-
-      Switch(
-        checked = rule.isEnabled,
-        enabled = !(isStrictLocked && rule.isEnabled),
-        onCheckedChange = onToggle,
-        modifier = Modifier.testTag("toggle_rule_${rule.pattern}"),
-      )
-
-      if (isStrictLocked) {
-        Box(
-          modifier = Modifier.minimumInteractiveComponentSize(),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Lock,
-            contentDescription = "Rule locked by Strict Mode",
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      } else {
-        IconButton(
-          onClick = onDelete,
-          modifier =
-            Modifier.minimumInteractiveComponentSize().testTag("delete_rule_${rule.pattern}"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.DeleteOutline,
-            contentDescription = "Delete ${rule.pattern}",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-    }
-  }
 }
 
 @Composable

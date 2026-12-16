@@ -258,7 +258,7 @@ fun DictionaryScreen(
                       color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                      text = state.formattedReply,
+                      text = formatDictionaryReply(state.formattedReply),
                       style = MaterialTheme.typography.bodyLarge,
                       color = MaterialTheme.colorScheme.onSurface,
                     )

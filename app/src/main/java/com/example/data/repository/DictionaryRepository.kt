@@ -49,12 +49,12 @@ class DictionaryRepository(
               GroqMessage(
                 role = "system",
                 content =
-                  "You are a concise dictionary. Give the clear English meaning, part of speech, and 1 short example sentence for the word provided. Keep it brief and easy to read.",
+                  "You are a concise dictionary. Give the clear English meaning, part of speech, and 1 short example sentence for the word provided. Wrap section labels and key terms in single asterisks like *Part of speech:*, *Meaning:*, and *Example:* so they appear bold. Keep it brief and easy to read.",
               ),
               GroqMessage(role = "user", content = word),
             ),
           temperature = 0.3,
-          maxTokens = 150,
+          maxTokens = 220,
         )
 
       val response =

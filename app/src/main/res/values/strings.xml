@@ -7,27 +7,18 @@
     <string name="missing_key_prompt">Dictionary lookup is not configured yet.</string>
 
     <string name="accessibility_service_label">Quick Meaning Link Guard</string>
-    <string name="accessibility_service_description">Monitors active browser address bars to prevent opening user-chosen blocked websites and links.</string>
+    <string name="accessibility_service_description">Monitors active browser pages to block known adult domains and verified explicit content.</string>
 
-    <string name="vault_title">Blocked URLs</string>
+    <string name="vault_title">Focus Guard</string>
     <string name="vault_subtitle">Private guard • Auto-locks when closed</string>
     <string name="vault_lock_now">Lock</string>
-    <string name="guard_toggle_title">URL Blocker Active</string>
-    <string name="guard_toggle_on">Blocking chosen URLs in browsers</string>
-    <string name="guard_toggle_off">Paused — no URLs are blocked</string>
     <string name="adult_block_title">Clean Focus Filter</string>
-    <string name="adult_block_on">Auto-blocks impulsive sites, off-track searches &amp; unaligned pages</string>
-    <string name="adult_block_off">Off — only your custom URL list is guarded</string>
+    <string name="adult_block_on">Blocks adult domains, explicit searches &amp; 3-evidence verified pages</string>
+    <string name="adult_block_off">Off — browser focus filter is paused</string>
     <string name="accessibility_card_title">Browser Guard Permission</string>
     <string name="accessibility_needed">Required so Quick Meaning can automatically redirect blocked pages in your browser</string>
     <string name="accessibility_update_note">Note: When updating the app manually outside Strict Mode, Android resets Accessibility for safety—re-enable it here after updating.</string>
     <string name="open_accessibility_settings">Open Settings</string>
-    <string name="custom_urls_section_title">Custom URL Rules</string>
-    <string name="add_url_title">Add URL or Website to Block</string>
-    <string name="add_url_placeholder">e.g. instagram.com or youtube.com/shorts</string>
-    <string name="add_url_button">Block URL</string>
-    <string name="blocked_list_heading">Blocked URLs</string>
-    <string name="blocked_list_empty">No blocked URLs yet.</string>
     <string name="secret_code_heading">Secret Unlock Code</string>
     <string name="secret_code_hint">Type this code in the word box to open this screen</string>
     <string name="update_code_button">Update</string>
@@ -36,7 +27,13 @@
     <string name="hidden_api_key_hint">Update or override the Groq key used for Quick Meaning lookups</string>
     <string name="clear_key_button">Clear</string>
     <string name="strict_mode_heading">Strict Mode Schedule</string>
-    <string name="strict_mode_desc_off">Locks blocking, blocks disabling permissions, and guards against uninstall in Settings during the schedule.</string>
+    <string name="strict_mode_desc_off">Locks Clean Focus Filter, schedules, permission changes, and uninstall in Settings during active times.</string>
+    <string name="strict_one_time_heading">One-Time Lock</string>
+    <string name="strict_recurring_heading">Daily &amp; Weekly Schedules</string>
+    <string name="strict_recurring_locked_note">Locked while active</string>
+    <string name="strict_recurring_empty">No daily or weekly schedules yet. Editable only when Strict Mode is off.</string>
+    <string name="strict_recurring_add_btn">Add Daily / Weekly Schedule</string>
+    <string name="strict_recurring_add_locked">Schedules Locked While Active</string>
     <string name="strict_mode_enable_btn">Enable Strict Schedule</string>
     <string name="strict_mode_update_btn">Update Schedule</string>
     <string name="strict_mode_extend_btn">Extend End Time</string>

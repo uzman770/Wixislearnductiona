@@ -47,7 +47,20 @@ class AdultContentMatcherTest {
   }
 
   @Test
-  fun doesNotFalsePositiveOnHarmlessWordsContainingSubstrings() {
+  fun neverBlocksZoomLinksOrRandomUrlIdsAndPaths() {
+    assertFalse(
+      AdultContentMatcher.isAdultUrlOrQuery(
+        "https://us02web.zoom.us/j/81234567890?pwd=abCporn123sex456xxx"
+      )
+    )
+    assertFalse(
+      AdultContentMatcher.isAdultUrlOrQuery("https://zoom.us/wc/join/99887766?p=xxxnsfw123")
+    )
+    assertFalse(
+      AdultContentMatcher.isAdultUrlOrQuery(
+        "https://docs.example.com/item/id-8f92porn12/view?token=sexy999&p=nsfw"
+      )
+    )
     assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://en.wikipedia.org/wiki/Scunthorpe"))
     assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://www.espn.com/cockpit-cam"))
     assertFalse(AdultContentMatcher.isAdultUrlOrQuery("https://www.bbc.com/news/uk-england-sussex"))
@@ -56,21 +69,39 @@ class AdultContentMatcherTest {
   }
 
   @Test
-  fun pageTextMatcher_blocksExplicitTitles_whileAllowingEducationalArticles() {
-    assertTrue(
-      AdultContentMatcher.isAdultPageText(
-        listOf("Watch Free HD Porn Videos", "Trending Categories")
+  fun unlistedSitesRequireThreeUniqueEvidences_andAllowZoomOrSingleMentions() {
+    // 0, 1, or 2 signals must NOT block
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://us02web.zoom.us/j/81234567890?pwd=xyzporn123",
+        listOf("Launch Meeting - Zoom", "Enter meeting passcode", "Join Audio"),
       )
     )
-    assertTrue(
-      AdultContentMatcher.isAdultPageText(
-        listOf("Live Sex Cams - Join Free")
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://en.wikipedia.org/wiki/Film",
+        listOf("Wikipedia: Pornography", "History of adult entertainment"),
+      )
+    )
+    // Same term repeated multiple times only counts as 1 unique evidence
+    assertFalse(
+      AdultContentMatcher.isBlockedContent(
+        "https://community.example.com/thread/441",
+        listOf("NSFW tag", "Marked NSFW", "NSFW discussion"),
       )
     )
 
-    assertFalse(
-      AdultContentMatcher.isAdultPageText(
-        listOf("Adult Education Night Classes", "Wikipedia: Biological sex", "Cockroach control guide")
+    // 3+ distinct evidences across page content / title / weak host clues DO block
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://unlisted-videos.example/watch",
+        listOf("Free XXX Movies", "Live Sex Cams - Join Free", "Trending Hentai & NSFW Categories"),
+      )
+    )
+    assertTrue(
+      AdultContentMatcher.isBlockedContent(
+        "https://adult-club.example/home",
+        listOf("Watch Free Porn", "18+ only exclusive clips"),
       )
     )
   }

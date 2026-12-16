@@ -4,13 +4,15 @@ import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.LexiDatabase
 import com.example.data.local.VaultPreferences
 import com.example.data.repository.BlockerRepository
 import com.example.data.repository.DictionaryRepository
 import com.example.data.repository.LookupResult
-import com.example.domain.BlockedRule
+import com.example.domain.RecurringStrictSchedule
 import com.example.domain.StrictModeConfig
+import com.example.domain.StrictModeEvaluator
+import com.example.domain.StrictScheduleRepeat
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,11 +37,13 @@ sealed interface DictionaryUiState {
 data class StrictUiState(
   val nowMillis: Long = System.currentTimeMillis(),
   val isActiveNow: Boolean = false,
+  val isOneTimeActiveNow: Boolean = false,
   val isScheduledFuture: Boolean = false,
   val activeStartMillis: Long = 0L,
   val activeEndMillis: Long = 0L,
   val draftStartMillis: Long = nowMillis,
   val draftEndMillis: Long = nowMillis + DEFAULT_DURATION_MILLIS,
+  val recurringSchedules: List<RecurringStrictSchedule> = emptyList(),
   val feedbackMessage: String? = null,
   val isError: Boolean = false,
 ) {
@@ -70,12 +74,6 @@ class LexiViewModel(
 
   private val _isAccessibilityEnabled = MutableStateFlow(false)
   val isAccessibilityEnabled: StateFlow<Boolean> = _isAccessibilityEnabled.asStateFlow()
-
-  private val _ruleInput = MutableStateFlow("")
-  val ruleInput: StateFlow<String> = _ruleInput.asStateFlow()
-
-  private val _ruleError = MutableStateFlow<String?>(null)
-  val ruleError: StateFlow<String?> = _ruleError.asStateFlow()
 
   private val _newSecretCode = MutableStateFlow("")
   val newSecretCode: StateFlow<String> = _newSecretCode.asStateFlow()
@@ -109,20 +107,6 @@ class LexiViewModel(
       initialValue = "",
     )
 
-  val blockedRules: StateFlow<List<BlockedRule>> =
-    blockerRepository.allRules.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5000),
-      initialValue = emptyList(),
-    )
-
-  val isBlockerEnabled: StateFlow<Boolean> =
-    blockerRepository.isBlockerEnabled.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5000),
-      initialValue = true,
-    )
-
   val isAdultBlockEnabled: StateFlow<Boolean> =
     blockerRepository.isAdultBlockEnabled.stateIn(
       scope = viewModelScope,
@@ -130,35 +114,56 @@ class LexiViewModel(
       initialValue = false,
     )
 
+  private data class StrictBaseInputs(
+    val config: StrictModeConfig,
+    val recurring: List<RecurringStrictSchedule>,
+    val now: Long,
+    val draftStart: Long?,
+    val draftEnd: Long?,
+  )
+
   val strictUiState: StateFlow<StrictUiState> =
     combine(
-        blockerRepository.strictModeConfig,
-        _nowMillis,
-        _draftStartMillis,
-        _draftEndMillis,
+        combine(
+          blockerRepository.strictModeConfig,
+          blockerRepository.recurringSchedules,
+          _nowMillis,
+          _draftStartMillis,
+          _draftEndMillis,
+        ) { config, recurring, now, draftStart, draftEnd ->
+          StrictBaseInputs(config, recurring, now, draftStart, draftEnd)
+        },
         _strictFeedback,
-      ) { config: StrictModeConfig, now: Long, draftStart: Long?, draftEnd: Long?, feedback ->
-        val activeNow = config.isActiveAt(now)
+      ) { base, feedback ->
+        val config = base.config
+        val recurring = base.recurring
+        val now = base.now
+        val oneTimeActive = config.isActiveAt(now)
+        val effectiveActiveEnd =
+          StrictModeEvaluator.effectiveActiveEndMillisAt(config, recurring, now)
+        val effectiveActive = effectiveActiveEnd != null
         val scheduledFuture = config.isScheduledFutureAt(now)
-        val hasLiveConfig = activeNow || scheduledFuture
+        val hasLiveOneTime = oneTimeActive || scheduledFuture
 
         val effectiveStart =
-          if (activeNow) config.startTimeMillis
-          else draftStart ?: if (hasLiveConfig) config.startTimeMillis else now
+          if (oneTimeActive) config.startTimeMillis
+          else base.draftStart ?: if (hasLiveOneTime) config.startTimeMillis else now
 
         val effectiveEnd =
-          draftEnd
-            ?: if (hasLiveConfig) config.endTimeMillis
+          base.draftEnd
+            ?: if (hasLiveOneTime) config.endTimeMillis
             else now + StrictUiState.DEFAULT_DURATION_MILLIS
 
         StrictUiState(
           nowMillis = now,
-          isActiveNow = activeNow,
+          isActiveNow = effectiveActive,
+          isOneTimeActiveNow = oneTimeActive,
           isScheduledFuture = scheduledFuture,
           activeStartMillis = config.startTimeMillis,
-          activeEndMillis = config.endTimeMillis,
+          activeEndMillis = effectiveActiveEnd ?: config.endTimeMillis,
           draftStartMillis = effectiveStart,
           draftEndMillis = effectiveEnd,
+          recurringSchedules = recurring,
           feedbackMessage = feedback?.first,
           isError = feedback?.second ?: false,
         )
@@ -230,7 +235,6 @@ class LexiViewModel(
     viewModelScope.launch {
       if (blockerRepository.matchesSecretCode(raw)) {
         _searchQuery.value = ""
-        _ruleError.value = null
         _codeFeedback.value = null
         _apiKeyFeedback.value = null
         _apiKeyInput.value = ""
@@ -262,8 +266,6 @@ class LexiViewModel(
   fun lockVault() {
     if (_isVaultUnlocked.value) {
       _isVaultUnlocked.value = false
-      _ruleInput.value = ""
-      _ruleError.value = null
       _newSecretCode.value = ""
       _codeFeedback.value = null
       _apiKeyInput.value = ""
@@ -271,14 +273,6 @@ class LexiViewModel(
       _strictFeedback.value = null
       _draftStartMillis.value = null
       _draftEndMillis.value = null
-    }
-  }
-
-  fun setBlockerEnabled(enabled: Boolean) {
-    viewModelScope.launch {
-      blockerRepository.setBlockerEnabled(enabled).onFailure { err ->
-        _strictFeedback.value = (err.message ?: "Locked by Strict Mode.") to true
-      }
     }
   }
 
@@ -291,7 +285,7 @@ class LexiViewModel(
   }
 
   fun setDraftStartMillis(millis: Long) {
-    if (strictUiState.value.isActiveNow) {
+    if (strictUiState.value.isOneTimeActiveNow) {
       _strictFeedback.value = "Start time is locked while Strict Mode is active." to true
       return
     }
@@ -301,7 +295,7 @@ class LexiViewModel(
 
   fun setDraftEndMillis(millis: Long) {
     val state = strictUiState.value
-    if (state.isActiveNow && millis <= state.activeEndMillis) {
+    if (state.isOneTimeActiveNow && millis <= state.activeEndMillis) {
       _strictFeedback.value = "End time cannot be decreased while Strict Mode is active." to true
       return
     }
@@ -311,7 +305,7 @@ class LexiViewModel(
 
   fun applyStrictPreset(durationMillis: Long) {
     val state = strictUiState.value
-    if (state.isActiveNow) {
+    if (state.isOneTimeActiveNow) {
       _strictFeedback.value = "Cannot reset schedule while Strict Mode is active." to true
       return
     }
@@ -358,42 +352,56 @@ class LexiViewModel(
     }
   }
 
-  fun onRuleInputChanged(value: String) {
-    _ruleInput.value = value
-    if (_ruleError.value != null) _ruleError.value = null
-  }
-
-  fun addBlockedRule(presetPattern: String? = null) {
-    val target = (presetPattern ?: _ruleInput.value).trim()
-    if (target.isEmpty()) {
-      _ruleError.value = "Enter a website or URL to block."
-      return
-    }
+  fun saveRecurringSchedule(
+    editingId: String?,
+    repeatType: StrictScheduleRepeat,
+    daysOfWeek: Set<Int>,
+    startMinuteOfDay: Int,
+    endMinuteOfDay: Int,
+  ) {
     viewModelScope.launch {
-      val result = blockerRepository.addRule(target)
-      result.fold(
+      _nowMillis.value = System.currentTimeMillis()
+      val schedule =
+        RecurringStrictSchedule(
+          id = editingId ?: UUID.randomUUID().toString(),
+          repeatType = repeatType,
+          daysOfWeek = daysOfWeek,
+          startMinuteOfDay = startMinuteOfDay,
+          endMinuteOfDay = endMinuteOfDay,
+          isEnabled = true,
+        )
+      blockerRepository.saveRecurringSchedule(schedule).fold(
         onSuccess = {
-          if (presetPattern == null) _ruleInput.value = ""
-          _ruleError.value = null
+          _strictFeedback.value =
+            if (editingId == null) "Recurring Strict schedule added." to false
+            else "Recurring Strict schedule updated." to false
         },
-        onFailure = { err -> _ruleError.value = err.message ?: "Invalid URL format." },
+        onFailure = { err ->
+          _strictFeedback.value = (err.message ?: "Cannot save schedule.") to true
+        },
       )
     }
   }
 
-  fun toggleRule(id: Int, enabled: Boolean) {
+  fun toggleRecurringSchedule(id: String, enabled: Boolean) {
     viewModelScope.launch {
-      blockerRepository.toggleRule(id, enabled).onFailure { err ->
-        _strictFeedback.value = (err.message ?: "Locked by Strict Mode.") to true
+      _nowMillis.value = System.currentTimeMillis()
+      blockerRepository.toggleRecurringSchedule(id, enabled).onFailure { err ->
+        _strictFeedback.value = (err.message ?: "Schedules can only be edited when Strict Mode is off.") to true
       }
     }
   }
 
-  fun deleteRule(id: Int) {
+  fun deleteRecurringSchedule(id: String) {
     viewModelScope.launch {
-      blockerRepository.deleteRule(id).onFailure { err ->
-        _strictFeedback.value = (err.message ?: "Locked by Strict Mode.") to true
-      }
+      _nowMillis.value = System.currentTimeMillis()
+      blockerRepository.deleteRecurringSchedule(id).fold(
+        onSuccess = { _strictFeedback.value = "Recurring schedule deleted." to false },
+        onFailure = { err ->
+          _strictFeedback.value =
+            (err.message ?: "Schedules can only be edited when Strict Mode is off.") to true
+        },
+      )
     }
   }
 
@@ -419,10 +427,9 @@ class LexiViewModel(
 class LexiViewModelFactory(private val application: Application) : ViewModelProvider.Factory {
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    val db = LexiDatabase.getInstance(application)
     val prefs = VaultPreferences(application)
     val dictionaryRepo = DictionaryRepository(prefs)
-    val blockerRepo = BlockerRepository(db.blockedRuleDao(), prefs)
+    val blockerRepo = BlockerRepository(vaultPreferences = prefs)
     return LexiViewModel(dictionaryRepo, blockerRepo) as T
   }
 }

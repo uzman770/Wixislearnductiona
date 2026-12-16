@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
@@ -22,6 +23,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +48,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.RecurringStrictSchedule
+import com.example.domain.StrictScheduleRepeat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -71,10 +75,22 @@ fun StrictScheduleCard(
   onApplyPresetDuration: (Long) -> Unit,
   onEnableOrUpdate: () -> Unit,
   onCancelSchedule: () -> Unit,
+  onSaveRecurringSchedule: (
+    editingId: String?,
+    repeatType: StrictScheduleRepeat,
+    daysOfWeek: Set<Int>,
+    startMinuteOfDay: Int,
+    endMinuteOfDay: Int,
+  ) -> Unit,
+  onToggleRecurringSchedule: (String, Boolean) -> Unit,
+  onDeleteRecurringSchedule: (String) -> Unit,
 ) {
   var activePickerTarget by remember { mutableStateOf<PickerTarget?>(null) }
+  var showRecurringEditor by remember { mutableStateOf(false) }
+  var editingRecurringSchedule by remember { mutableStateOf<RecurringStrictSchedule?>(null) }
 
   val isLockedActive = strictState.isActiveNow
+  val isOneTimeActive = strictState.isOneTimeActiveNow
   val isScheduledFuture = strictState.isScheduledFuture
 
   Card(
@@ -147,20 +163,26 @@ fun StrictScheduleCard(
         text =
           when {
             isLockedActive ->
-              "Active until ${formatDateTime(strictState.activeEndMillis)} (${formatRemaining(strictState.activeEndMillis - strictState.nowMillis)} left). Rules, permission removal, and uninstall in Settings are blocked."
+              "Active until ${formatDateTime(strictState.activeEndMillis)} (${formatRemaining(strictState.activeEndMillis - strictState.nowMillis)} left). Clean Focus Filter, schedules, permission removal, and uninstall are locked."
             isScheduledFuture ->
-              "Scheduled from ${formatDateTime(strictState.activeStartMillis)} to ${formatDateTime(strictState.activeEndMillis)}."
+              "One-time lock scheduled from ${formatDateTime(strictState.activeStartMillis)} to ${formatDateTime(strictState.activeEndMillis)}."
             else -> stringResource(R.string.strict_mode_desc_off)
           },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      // Start & End Date-Time Selectors
+      // One-Time Date & Time Lock Section
+      Text(
+        text = stringResource(R.string.strict_one_time_heading),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
           onClick = { activePickerTarget = PickerTarget.START },
-          enabled = !isLockedActive,
+          enabled = !isOneTimeActive,
           shape = RoundedCornerShape(12.dp),
           modifier =
             Modifier.fillMaxWidth()
@@ -197,7 +219,7 @@ fun StrictScheduleCard(
           Spacer(modifier = Modifier.size(8.dp))
           Text(
             text =
-              if (isLockedActive) "Extend To: ${formatDateTime(strictState.draftEndMillis)}"
+              if (isOneTimeActive) "Extend To: ${formatDateTime(strictState.draftEndMillis)}"
               else "To: ${formatDateTime(strictState.draftEndMillis)}",
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
             modifier = Modifier.weight(1f),
@@ -205,7 +227,7 @@ fun StrictScheduleCard(
         }
       }
 
-      if (!isLockedActive) {
+      if (!isOneTimeActive) {
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -234,10 +256,10 @@ fun StrictScheduleCard(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         val canExtend =
-          isLockedActive && strictState.draftEndMillis > strictState.activeEndMillis
+          isOneTimeActive && strictState.draftEndMillis > strictState.activeEndMillis
         Button(
           onClick = onEnableOrUpdate,
-          enabled = !isLockedActive || canExtend,
+          enabled = !isOneTimeActive || canExtend,
           modifier =
             Modifier.weight(1f)
               .minimumInteractiveComponentSize()
@@ -246,7 +268,7 @@ fun StrictScheduleCard(
           Text(
             text =
               when {
-                isLockedActive -> stringResource(R.string.strict_mode_extend_btn)
+                isOneTimeActive -> stringResource(R.string.strict_mode_extend_btn)
                 isScheduledFuture -> stringResource(R.string.strict_mode_update_btn)
                 else -> stringResource(R.string.strict_mode_enable_btn)
               }
@@ -261,6 +283,79 @@ fun StrictScheduleCard(
           ) {
             Text(text = stringResource(R.string.strict_mode_cancel_btn))
           }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+      // Recurring Daily & Weekly Time Ranges (editable ONLY when Strict Mode is OFF)
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.strict_recurring_heading),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (isLockedActive) {
+            Text(
+              text = stringResource(R.string.strict_recurring_locked_note),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+
+        if (strictState.recurringSchedules.isEmpty()) {
+          Text(
+            text = stringResource(R.string.strict_recurring_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            strictState.recurringSchedules.forEach { rule ->
+              RecurringScheduleRow(
+                schedule = rule,
+                isActiveNow = rule.isActiveAt(strictState.nowMillis),
+                isStrictLocked = isLockedActive,
+                onToggle = { enabled -> onToggleRecurringSchedule(rule.id, enabled) },
+                onEdit = {
+                  editingRecurringSchedule = rule
+                  showRecurringEditor = true
+                },
+                onDelete = { onDeleteRecurringSchedule(rule.id) },
+              )
+            }
+          }
+        }
+
+        OutlinedButton(
+          onClick = {
+            editingRecurringSchedule = null
+            showRecurringEditor = true
+          },
+          enabled = !isLockedActive,
+          shape = RoundedCornerShape(12.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("add_recurring_schedule_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.size(6.dp))
+          Text(
+            text =
+              if (isLockedActive) stringResource(R.string.strict_recurring_add_locked)
+              else stringResource(R.string.strict_recurring_add_btn),
+          )
         }
       }
 
@@ -282,14 +377,14 @@ fun StrictScheduleCard(
       if (target == PickerTarget.START) strictState.draftStartMillis
       else strictState.draftEndMillis
     val minAllowedMillis =
-      if (target == PickerTarget.END && isLockedActive) strictState.activeEndMillis
+      if (target == PickerTarget.END && isOneTimeActive) strictState.activeEndMillis
       else null
 
     DateTimePickerFlowDialog(
       title =
         when {
           target == PickerTarget.START -> "Pick Start Date & Time"
-          isLockedActive -> "Extend End Date & Time"
+          isOneTimeActive -> "Extend End Date & Time"
           else -> "Pick End Date & Time"
         },
       initialLocalMillis = initialMillis,
@@ -302,6 +397,21 @@ fun StrictScheduleCard(
           onSelectEndMillis(pickedMillis)
         }
         activePickerTarget = null
+      },
+    )
+  }
+
+  if (showRecurringEditor && !isLockedActive) {
+    RecurringScheduleEditorDialog(
+      initialSchedule = editingRecurringSchedule,
+      onDismiss = {
+        showRecurringEditor = false
+        editingRecurringSchedule = null
+      },
+      onSave = { editingId, repeatType, daysOfWeek, startMin, endMin ->
+        onSaveRecurringSchedule(editingId, repeatType, daysOfWeek, startMin, endMin)
+        showRecurringEditor = false
+        editingRecurringSchedule = null
       },
     )
   }
@@ -392,8 +502,8 @@ private fun DateTimePickerFlowDialog(
         }
         .timeInMillis
 
-    val isTooEarly =
-      minExclusiveLocalMillis != null && combinedLocalMillis <= minExclusiveLocalMillis
+    val earlyErrorMinMillis =
+      minExclusiveLocalMillis?.takeIf { combinedLocalMillis <= it }
 
     AlertDialog(
       onDismissRequest = onDismiss,
@@ -401,10 +511,10 @@ private fun DateTimePickerFlowDialog(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           TimePicker(state = timePickerState)
-          if (isTooEarly && minExclusiveLocalMillis != null) {
+          if (earlyErrorMinMillis != null) {
             Text(
               text =
-                "End time cannot be decreased. Pick a time after ${formatDateTime(minExclusiveLocalMillis)}.",
+                "End time cannot be decreased. Pick a time after ${formatDateTime(earlyErrorMinMillis)}.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.error,
             )
@@ -414,7 +524,7 @@ private fun DateTimePickerFlowDialog(
       confirmButton = {
         Button(
           onClick = { onConfirm(combinedLocalMillis) },
-          enabled = !isTooEarly,
+          enabled = earlyErrorMinMillis == null,
         ) {
           Text("Set")
         }

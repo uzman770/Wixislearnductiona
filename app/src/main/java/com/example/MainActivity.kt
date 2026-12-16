@@ -37,13 +37,9 @@ class MainActivity : ComponentActivity() {
         val apiKeyFeedback by viewModel.apiKeyFeedback.collectAsStateWithLifecycle()
         val currentApiKey by viewModel.currentApiKey.collectAsStateWithLifecycle()
         val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
-        val isBlockerEnabled by viewModel.isBlockerEnabled.collectAsStateWithLifecycle()
         val isAdultBlockEnabled by viewModel.isAdultBlockEnabled.collectAsStateWithLifecycle()
         val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
         val strictState by viewModel.strictUiState.collectAsStateWithLifecycle()
-        val blockedRules by viewModel.blockedRules.collectAsStateWithLifecycle()
-        val ruleInput by viewModel.ruleInput.collectAsStateWithLifecycle()
-        val ruleError by viewModel.ruleError.collectAsStateWithLifecycle()
         val newSecretCode by viewModel.newSecretCode.collectAsStateWithLifecycle()
         val codeFeedback by viewModel.codeFeedback.collectAsStateWithLifecycle()
 
@@ -78,32 +74,26 @@ class MainActivity : ComponentActivity() {
             )
           } else {
             HiddenBlockerScreen(
-              isBlockerEnabled = isBlockerEnabled,
               isAdultBlockEnabled = isAdultBlockEnabled,
               isAccessibilityEnabled = isAccessibilityEnabled,
               strictState = strictState,
-              blockedRules = blockedRules,
-              ruleInput = ruleInput,
-              ruleError = ruleError,
               newSecretCode = newSecretCode,
               codeFeedback = codeFeedback,
               currentApiKey = currentApiKey,
               apiKeyInput = apiKeyInput,
               apiKeyFeedback = apiKeyFeedback,
-              onToggleBlocker = viewModel::setBlockerEnabled,
               onToggleAdultBlock = viewModel::setAdultBlockEnabled,
               onSelectStrictStart = viewModel::setDraftStartMillis,
               onSelectStrictEnd = viewModel::setDraftEndMillis,
               onApplyStrictPreset = viewModel::applyStrictPreset,
               onEnableOrUpdateStrict = viewModel::enableOrUpdateStrictSchedule,
               onCancelStrict = viewModel::cancelStrictSchedule,
+              onSaveRecurringSchedule = viewModel::saveRecurringSchedule,
+              onToggleRecurringSchedule = viewModel::toggleRecurringSchedule,
+              onDeleteRecurringSchedule = viewModel::deleteRecurringSchedule,
               onOpenAccessibilitySettings = {
                 UrlGuardAccessibilityService.openAccessibilitySettings(context)
               },
-              onRuleInputChange = viewModel::onRuleInputChanged,
-              onAddRule = viewModel::addBlockedRule,
-              onToggleRule = viewModel::toggleRule,
-              onDeleteRule = viewModel::deleteRule,
               onNewSecretCodeChange = viewModel::onNewSecretCodeChanged,
               onUpdateSecretCode = viewModel::updateSecretCode,
               onApiKeyInputChange = viewModel::onApiKeyInputChanged,
